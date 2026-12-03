@@ -36,15 +36,10 @@ and must stay true when behaviour changes, including the ciphertext format table
   - Nothing is returned from a failed decryption. A key, password or plaintext never appears in an exception
     message. Nothing is logged.
   - Intermediate key and password material is cleared. The caller's arrays are never modified.
-- **Publishing.** Releases go only to Maven Central, through the Central Portal (profiles `central,sign`), from the
-  owner's machine and only with the owner's approval, tagged `v<version>`; the procedure is `docs/releasing.md`. CI
-  publishes nothing to Maven Central, neither SNAPSHOTs nor releases, and holds no Central token. The `central`
-  profile refuses a SNAPSHOT at `validate`.
-- **SNAPSHOTs** go only to maven.descoped.io (Descoped's AWS CodeArtifact), from CI's `snapshot` job: on a push to
-  master, or by `workflow_dispatch` on a branch as `X.Y.Z-<branch>-SNAPSHOT`. The job names the target on its
-  command line (`-DaltSnapshotDeploymentRepository`), and the POM has no `distributionManagement` at all: that is
-  what makes a release version fail to deploy there. Never add one. No AWS account ID or CodeArtifact endpoint in
-  any public file (POM, workflow, deployed POM, CI log).
+- **Publishing.** Releases only by the owner, to Maven Central; SNAPSHOTs only from CI to maven.descoped.io. Never
+  add `<distributionManagement>`, and no AWS account ID or CodeArtifact endpoint in any public file (POM, workflow,
+  deployed POM, CI log). How: [releasing](../docs/releasing.md). Tags are `v<version>` from `v3.0.2` on; `3.0.1` and
+  earlier keep their bare tags.
 
 ## Testing
 

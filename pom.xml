@@ -5,7 +5,6 @@
     <groupId>io.descoped.encryption</groupId>
     <artifactId>encryption-util</artifactId>
     <version>3.0.2-SNAPSHOT</version>
-    <packaging>jar</packaging>
 
     <name>Encryption Util</name>
     <description>Authenticated encryption with AES-GCM and password-based key derivation with PBKDF2-HMAC-SHA256, for
@@ -13,6 +12,11 @@
     </description>
     <url>https://github.com/descoped/encryption-util</url>
     <inceptionYear>2020</inceptionYear>
+
+    <organization>
+        <name>Descoped</name>
+        <url>https://descoped.io</url>
+    </organization>
 
     <properties>
         <java.version>17</java.version>
@@ -38,13 +42,15 @@
             <name>Ove Ranheim</name>
             <email>ove.ranheim@gmail.com</email>
             <url>https://www.linkedin.com/in/overanheim/</url>
+            <organization>Descoped</organization>
+            <organizationUrl>https://descoped.io</organizationUrl>
         </developer>
     </developers>
 
     <scm>
         <connection>scm:git:git://github.com/descoped/encryption-util.git</connection>
         <developerConnection>scm:git:git@github.com:descoped/encryption-util.git</developerConnection>
-        <url>https://github.com/descoped/encryption-util/tree/master</url>
+        <url>https://github.com/descoped/encryption-util</url>
         <tag>HEAD</tag>
     </scm>
 
@@ -57,9 +63,6 @@
             <releases>
                 <enabled>false</enabled>
             </releases>
-            <snapshots>
-                <enabled>true</enabled>
-            </snapshots>
         </repository>
     </repositories>
 
@@ -88,10 +91,11 @@
     </dependencies>
 
     <profiles>
-        <!-- Releases to Maven Central through the Central Portal, and nothing else: a SNAPSHOT is refused at validate.
-             Release (Ove approves each one): ./mvnw release:prepare release:perform -P secrets (a profile in the owner's
-             settings.xml), tag v<version>.
-             Releases are uploaded with autoPublish=false and published by hand in the Portal. See docs/releasing.md. -->
+        <!-- Releases to Maven Central only: the enforcer stops a SNAPSHOT at validate, then
+             central-publishing-maven-plugin uploads the bundle to the Portal and waits until it is validated. Nothing
+             is public until Ove presses Publish in the Portal. The defaults publishingServerId `central` (the server
+             in ~/.m2/settings.xml) and waitUntil validated are not written here.
+             The steps: docs/releasing.md. -->
         <profile>
             <id>central</id>
             <build>
@@ -148,16 +152,20 @@
                         <version>0.12.0</version>
                         <extensions>true</extensions>
                         <configuration>
-                            <publishingServerId>central</publishingServerId>
+                            <!-- MD5 and SHA-1 only, the checksums Central requires: the default (all) adds SHA-256 and
+                                 SHA-512, two more files per artifact on the namespace's monthly file count. -->
+                            <checksums>required</checksums>
+                            <!-- false is the default, written on purpose: a release is published only when Ove presses
+                                 Publish in the Portal, and no plugin update may change that unnoticed. -->
                             <autoPublish>false</autoPublish>
-                            <waitUntil>validated</waitUntil>
                         </configuration>
                     </plugin>
                 </plugins>
             </build>
         </profile>
 
-        <!-- Signing, required by Central for releases. gpg's default-key signs (see ~/.m2/NOTES.md). -->
+        <!-- Central requires a signature on every file. gpg signs with its default-key (see ~/.m2/NOTES.md);
+             maven-gpg-plugin's sign goal runs at verify by default. -->
         <profile>
             <id>sign</id>
             <build>
@@ -169,7 +177,6 @@
                         <executions>
                             <execution>
                                 <id>sign-artifacts</id>
-                                <phase>verify</phase>
                                 <goals>
                                     <goal>sign</goal>
                                 </goals>
@@ -305,13 +312,12 @@
             </plugin>
 
             <plugin>
+                <!-- release:prepare only: release:perform is never used (see docs/releasing.md). -->
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-release-plugin</artifactId>
                 <version>3.3.1</version>
                 <configuration>
                     <tagNameFormat>v@{project.version}</tagNameFormat>
-                    <releaseProfiles>central,sign</releaseProfiles>
-                    <goals>deploy</goals>
                 </configuration>
             </plugin>
 
@@ -330,9 +336,11 @@
                                 <requireJavaVersion>
                                     <version>${java.version}</version>
                                 </requireJavaVersion>
-                                <!-- Sonatype's central-publishing-maven-plugin does not support Maven 4. -->
+                                <!-- central-publishing-maven-plugin does not work on Maven 4 (Central's documentation).
+                                     The upper bound 4.0.0-alpha also refuses Maven 4's alphas, betas and release
+                                     candidates, which [,4) lets through. -->
                                 <requireMavenVersion>
-                                    <version>[3.6.3,4)</version>
+                                    <version>[3.6.3,4.0.0-alpha)</version>
                                 </requireMavenVersion>
                             </rules>
                         </configuration>

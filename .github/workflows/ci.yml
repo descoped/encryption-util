@@ -8,12 +8,14 @@ name: CI
 on:
   push:
     branches: [master]
+    # Release tags are built and tested; nothing is published for them.
     tags: ['v[0-9]+.[0-9]+.[0-9]+']
     paths-ignore:
       - '**/*.md'
       - 'LICENSE'
       - '.claude/**'
       - '.github/workflows/claude.yml'
+      - '.github/workflows/release.yml'
       - '.github/renovate.json'
       - '.gitignore'
   pull_request:
@@ -23,9 +25,10 @@ on:
       - 'LICENSE'
       - '.claude/**'
       - '.github/workflows/claude.yml'
+      - '.github/workflows/release.yml'
       - '.github/renovate.json'
       - '.gitignore'
-  # To run it on any branch by hand.
+  # SNAPSHOTs of another branch: gh workflow run ci.yml --ref <branch>
   workflow_dispatch:
 
 permissions:
@@ -75,6 +78,7 @@ jobs:
       - name: JPMS consumer smoke test
         run: src/it/consumer/run.sh
 
+  # The release plugin's release commit is one on master: the job then skips the deploy and takes no credentials.
   snapshot:
     name: Publish SNAPSHOTs
     needs: build
@@ -101,6 +105,8 @@ jobs:
           distribution: temurin
           cache: maven
 
+      # Another branch publishes X.Y.Z-<branch>-SNAPSHOT, so it never replaces master's. The branch name comes in
+      # through env and is never interpolated into the script.
       - name: Branch version
         if: github.ref != 'refs/heads/master'
         env:
@@ -111,29 +117,19 @@ jobs:
           ./mvnw --batch-mode --no-transfer-progress versions:set -DgenerateBackupPoms=false \
             -DnewVersion="${version%-SNAPSHOT}-${name}-SNAPSHOT"
 
-      # The release plugin pushes its "prepare release" commit (a release version) to master itself; releases are
-      # published by hand, so that commit is skipped. Any other version that is not a SNAPSHOT fails. The POM has no
-      # distributionManagement, so a release version would have nowhere to go in any case.
       - name: Only a SNAPSHOT
         id: version
         run: |
           version=$(./mvnw -q help:evaluate -Dexpression=project.version -DforceStdout)
-          subject=$(git log -1 --format=%s)
           case "$version" in
-            *-SNAPSHOT) echo "Publishing $version"; echo "publish=true" >> "$GITHUB_OUTPUT" ;;
-            *)
-              case "$subject" in
-                "[maven-release-plugin] prepare release "*)
-                  echo "::notice::release commit for $version; releases are published by hand, so no SNAPSHOT"
-                  echo "publish=false" >> "$GITHUB_OUTPUT" ;;
-                *) echo "Not a SNAPSHOT: $version"; exit 1 ;;
-              esac ;;
+            *-SNAPSHOT) echo "Publishing $version"; echo "snapshot=true" >> "$GITHUB_OUTPUT" ;;
+            *) echo "::notice::Not a SNAPSHOT, nothing to publish: $version"; echo "snapshot=false" >> "$GITHUB_OUTPUT" ;;
           esac
 
       # Last before the deploy, so no other step runs while the role's credentials exist. They are not exported to
       # the job's environment: only the deploy step gets them, for at most 15 minutes.
       - id: aws
-        if: steps.version.outputs.publish == 'true'
+        if: steps.version.outputs.snapshot == 'true'
         uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e  # v6.3.2
         with:
           role-to-assume: ${{ secrets.CODEARTIFACT_SNAPSHOTS_ROLE_ARN }}
@@ -146,7 +142,7 @@ jobs:
       # account is the role's own and the publishing endpoint is looked up here, so neither is in a public file; both
       # are masked in the log. The role's ARN is an organization secret.
       - name: Deploy
-        if: steps.version.outputs.publish == 'true'
+        if: steps.version.outputs.snapshot == 'true'
         env:
           AWS_ACCESS_KEY_ID: ${{ steps.aws.outputs.aws-access-key-id }}
           AWS_SECRET_ACCESS_KEY: ${{ steps.aws.outputs.aws-secret-access-key }}
@@ -181,6 +177,8 @@ jobs:
           </settings>
           XML
           # The target is named here and applies to SNAPSHOTs only: a release version has no repository and fails.
+          # credentialScope strict sends the token only to the CodeArtifact origin; deployAtEnd uploads nothing
+          # unless every module built; -DskipITs keeps integration tests from running while credentials exist.
           ./mvnw --batch-mode --no-transfer-progress -Dmaven.repository.credentialScope=strict \
             -DaltSnapshotDeploymentRepository="descoped-snapshots::$url" -DdeployAtEnd=true \
             -DskipTests -DskipITs source:jar-no-fork deploy
