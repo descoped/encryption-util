@@ -32,9 +32,10 @@ The tag is the version with a `v`, from `v3.0.2` on. Earlier releases keep their
 
 - `master` is green: CI (build, tests, Javadoc, the JPMS consumer smoke test) and SonarCloud.
 - `CHANGELOG.md` has a section `## <version>` with what changed for users, merged in a pull request.
-  It names the JDK the release is built on, in full (`java -version`, for example 27.0.1): the GitHub release takes
-  its notes from this section, and reproducing the jars needs that JDK. `java -version` in the shell that releases
-  prints that JDK.
+  It names the JDK 17 the release is built on, in full (`java -version`, for example 17.0.21.0.3): the GitHub release
+  takes its notes from this section, and reproducing the jars needs that JDK.
+- The shell that releases runs on JDK 17 (`JAVA_HOME` set to a JDK 17): `java -version` prints the version the
+  CHANGELOG section names. Every step runs in that shell.
 - `~/.m2/settings.xml` has the server `central` with the Central Portal token and
   `<repositoryOrigins><repositoryOrigin>https://central.sonatype.com</repositoryOrigin></repositoryOrigins>`. Maven
   3.10 only sends a server's credentials to the hosts it knows for that id. The owner's `secrets` profile
@@ -89,10 +90,11 @@ temporary `release-settings*.xml`. A deploy from a clone of the tag does
 the same work and writes no settings file. `release:prepare` writes such a file too, but it runs without
 `-P secrets`, so `~/.mavenrc` decrypts no token and the file holds only the unresolved `${env.…}` references.
 
-Any JDK 17 or newer builds the release; the class files are Java 17 either way. Use the JDK the CHANGELOG section
-names: if `java -version` prints another one, stop and switch to that JDK (the tag already holds the section, so check
-it before step 1): the build is reproducible (`project.build.outputTimestamp`), and the JDK's version goes into `Build-Jdk-Spec`
-in the jars, so reproducing them needs the same JDK.
+Run it on JDK 17, the version the CHANGELOG section names: if `java -version` prints another one, stop and switch
+(the tag already holds the section, so check it before step 1). The build is reproducible
+(`project.build.outputTimestamp`), and another JDK, even another JDK 17 update, may give other bytes (`Build-Jdk-Spec`
+records only the major version), so the CHANGELOG names the JDK in full. 3.0.0 and 3.0.1 were built on JDK 27; from
+3.0.2 on, releases are built on JDK 17, the baseline CI tests on.
 
 It builds the tag with the profiles `central` and `sign`: every artifact is signed with the GPG key (gpg-agent asks
 for the passphrase), and the bundle is uploaded to the Central Portal. It is not published: the upload waits until the

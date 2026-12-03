@@ -3,7 +3,7 @@
 <!-- One section per release, newest first, headed `## <version>` exactly (release.yml finds the notes by it and
      stops if the section is missing). Write it for users: what changed for them, and whether they need to do
      anything. Merge the section in a pull request before release:prepare, so the tag holds it.
-     The release JDK is any JDK 17 or newer: each section names the one the release is built on, in full. -->
+     Releases are built on JDK 17 (3.0.0 and 3.0.1 on JDK 27): each section names the JDK in full. -->
 
 ## 3.0.2
 
@@ -14,7 +14,7 @@ No change to the library's code or behaviour; nothing to do when upgrading from 
   to `master` (see the [README](https://github.com/descoped/encryption-util/blob/master/README.md#snapshots)).
 - How a release is made: [docs/releasing.md](https://github.com/descoped/encryption-util/blob/master/docs/releasing.md).
 
-Built on JDK 27.0.1.
+Built on JDK 17.0.21.0.3 (Homebrew OpenJDK).
 
 ## 3.0.1
 
