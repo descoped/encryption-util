@@ -33,7 +33,8 @@ The tag is the version with a `v`, from `v3.0.2` on. Earlier releases keep their
 - `master` is green: CI (build, tests, Javadoc, the JPMS consumer smoke test) and SonarCloud.
 - `CHANGELOG.md` has a section `## <version>` with what changed for users, merged in a pull request.
   It names the JDK the release is built on, in full (`java -version`, for example 27.0.1): the GitHub release takes
-  its notes from this section, and reproducing the jars needs that JDK.
+  its notes from this section, and reproducing the jars needs that JDK. `java -version` in the shell that releases
+  prints that JDK.
 - `~/.m2/settings.xml` has the server `central` with the Central Portal token and
   `<repositoryOrigins><repositoryOrigin>https://central.sonatype.com</repositoryOrigin></repositoryOrigins>`. Maven
   3.10 only sends a server's credentials to the hosts it knows for that id. The owner's `secrets` profile
