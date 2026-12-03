@@ -47,26 +47,34 @@ The tag is the version with a `v`, from `v3.0.2` on. Earlier releases keep their
 
 ## The steps
 
+The commands below take the versions from two shell variables; set them first, for this release (the next one is
+`3.0.2`):
+
+```sh
+version=3.0.2              # the release
+next=3.0.3-SNAPSHOT        # the development version after it
+```
+
 ### 1. Prepare: version, tag
 
 ```sh
 ./mvnw release:prepare
 ```
 
-It asks for the release version (`3.0.2`), the tag (`v3.0.2`) and the next development version.
+It asks for the release version (`$version`), the tag (`v$version`) and the next development version (`$next`).
 It builds and tests, commits the release version, tags it, commits the next SNAPSHOT and pushes both commits and the
 tag to `master` (a protected `master` needs a bypass for the owner). The tag push runs CI on the tag.
 Then `./mvnw release:clean` removes the files it leaves (`release.properties`, `pom.xml.releaseBackup`).
 
 Without prompts (from a Claude Code session, which cannot answer them):
-`./mvnw -B release:prepare -DreleaseVersion=3.0.2 -DdevelopmentVersion=3.0.3-SNAPSHOT`.
+`./mvnw -B release:prepare -DreleaseVersion="$version" -DdevelopmentVersion="$next"`.
 
 ### 2. Sign and upload to Central
 
 ```sh
 java -version
-clone=$(mktemp -d)/encryption-util-v3.0.2
-git clone --quiet --branch v3.0.2 . "$clone"
+clone=$(mktemp -d)/encryption-util-v$version
+git clone --quiet --branch "v$version" . "$clone"
 cd "$clone"
 ./mvnw -P central,sign,secrets deploy
 cd - && rm -rf "$(dirname "$clone")"
@@ -81,7 +89,8 @@ the same work and writes no settings file. `release:prepare` writes such a file 
 `-P secrets`, so `~/.mavenrc` decrypts no token and the file holds only the unresolved `${env.…}` references.
 
 Any JDK 17 or newer builds the release; the class files are Java 17 either way. Use the JDK the CHANGELOG section
-names: the build is reproducible (`project.build.outputTimestamp`), and the JDK's version goes into `Build-Jdk-Spec`
+names: if `java -version` prints another one, stop and switch to that JDK (the tag already holds the section, so check
+it before step 1): the build is reproducible (`project.build.outputTimestamp`), and the JDK's version goes into `Build-Jdk-Spec`
 in the jars, so reproducing them needs the same JDK.
 
 It builds the tag with the profiles `central` and `sign`: every artifact is signed with the GPG key (gpg-agent asks
@@ -98,12 +107,12 @@ synced, usually within a minute, at most about half an hour.
 ### 4. Publish the GitHub release
 
 ```sh
-gh workflow run release.yml -f version=3.0.2
+gh workflow run release.yml -f version="$version"
 gh run watch
 ```
 
 It checks that the version is on Maven Central (and stops if it is not yet: run it again later), takes the section
-`## 3.0.2` of `CHANGELOG.md` at the tag as the notes, and publishes the release `v3.0.2`.
+`## $version` of `CHANGELOG.md` at the tag as the notes, and publishes the release `v$version`.
 
 Then set the version in the README's install section to the new release, in a pull request.
 
