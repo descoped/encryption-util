@@ -92,9 +92,9 @@ the same work and writes no settings file. `release:prepare` writes such a file 
 
 Run it on JDK 17, the version the CHANGELOG section names: if `java -version` prints another one, stop and switch
 (the tag already holds the section, so check it before step 1). The build is reproducible
-(`project.build.outputTimestamp`), and another JDK writes another `Build-Jdk-Spec` into the jars, so they would no
-longer be the bytes a rebuild of the tag gives. Releases up to 3.0.1 were built on JDK 27; from 3.0.2 on, on JDK 17,
-the baseline CI tests on.
+(`project.build.outputTimestamp`), and another JDK, even another JDK 17 update, may give other bytes (`Build-Jdk-Spec`
+records only the major version), so the CHANGELOG names the JDK in full. 3.0.0 and 3.0.1 were built on JDK 27; from
+3.0.2 on, releases are built on JDK 17, the baseline CI tests on.
 
 It builds the tag with the profiles `central` and `sign`: every artifact is signed with the GPG key (gpg-agent asks
 for the passphrase), and the bundle is uploaded to the Central Portal. It is not published: the upload waits until the

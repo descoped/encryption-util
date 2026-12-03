@@ -3,7 +3,7 @@
 <!-- One section per release, newest first, headed `## <version>` exactly (release.yml finds the notes by it and
      stops if the section is missing). Write it for users: what changed for them, and whether they need to do
      anything. Merge the section in a pull request before release:prepare, so the tag holds it.
-     Releases are built on JDK 17 (3.0.1 and earlier on JDK 27): each section names the JDK in full. -->
+     Releases are built on JDK 17 (3.0.0 and 3.0.1 on JDK 27): each section names the JDK in full. -->
 
 ## 3.0.2
 
