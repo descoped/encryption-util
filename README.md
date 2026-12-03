@@ -31,6 +31,9 @@ module my.app {
 }
 ```
 
+Releases need nothing but the dependency: Maven Central is Maven's default repository. What changed in each release:
+[CHANGELOG.md](CHANGELOG.md).
+
 ## Usage
 
 ### With a random key (preferred)
@@ -141,31 +144,45 @@ key derived from a new 16-byte salt.
 
 ## Snapshots
 
-CI publishes SNAPSHOTs to Descoped's public SNAPSHOT repository, `https://maven.descoped.io/`, never to Maven Central:
-`X.Y.Z-SNAPSHOT` from every merge to `master`, and `X.Y.Z-<branch>-SNAPSHOT` when a branch is published by hand. To use
-one, add the repository and depend on `X.Y.Z-SNAPSHOT`, never on a timestamped build: the newest build of every
-SNAPSHOT version is kept, older builds are deleted after 14 days, and a branch SNAPSHOT 30 days after its last build.
+SNAPSHOTs, for development across repositories, are on `https://maven.descoped.io/`: `X.Y.Z-SNAPSHOT` from `master`,
+`X.Y.Z-<branch>-SNAPSHOT` from a branch. Builds older than the newest are deleted after 14 days, and a branch SNAPSHOT
+30 days after its last build, so depend on `X.Y.Z-SNAPSHOT`, never on a timestamped build. To use one, put the
+`<repository>` element below in your POM's `<repositories>`, or the whole profile in your `~/.m2/settings.xml`:
 
 ```xml
-<repository>
-    <id>descoped-snapshots-public</id>
-    <url>https://maven.descoped.io/</url>
-    <releases><enabled>false</enabled></releases>
-    <snapshots><enabled>true</enabled></snapshots>
-</repository>
+<profiles>
+    <profile>
+        <id>descoped-snapshots-public</id>
+        <repositories>
+            <repository>
+                <id>descoped-snapshots-public</id>
+                <url>https://maven.descoped.io/</url>
+                <releases>
+                    <enabled>false</enabled>
+                </releases>
+            </repository>
+        </repositories>
+    </profile>
+</profiles>
+<!-- activeProfiles, not activeByDefault: activeByDefault turns off whenever another profile is activated with -P. -->
+<activeProfiles>
+    <activeProfile>descoped-snapshots-public</activeProfile>
+</activeProfiles>
 ```
+
+Never give it the id `descoped-snapshots`: in CI that server holds the publishing token.
 
 ## Building
 
 Build with JDK 17 or newer. `./mvnw` (the Maven Wrapper) downloads the pinned Maven, 3.10.2, and checks its SHA-256;
 a Maven of your own works too if it is 3.6.3 or newer (not Maven 4 yet).
 
-Builds are reproducible from 3.0.1 on: the jars from a release tag are byte for byte the ones on Maven
-Central. Build with the same major JDK as the release (`Build-Jdk-Spec` in the jar's manifest; if a hash differs, try
-the same patch version) from an LF checkout (`.gitattributes` enforces it):
-`git checkout <tag> && ./mvnw -P central package -DskipTests`, then compare the SHA-256 of `target/*.jar` (main, sources
-and javadoc) with the `.sha256` files on repo1.maven.org. The `.asc` signatures are not reproducible; check them with
-`gpg --verify` instead.
+Builds are reproducible from 3.0.1 on: the jars from a release tag are byte for byte the ones on Maven Central. Build
+with the JDK the release's [CHANGELOG](CHANGELOG.md) section names (the major version is `Build-Jdk-Spec` in the jar's
+manifest) from an LF checkout (`.gitattributes` enforces it): `git checkout <tag> && ./mvnw -P central package
+-DskipTests`, then compare `target/*.jar` (main, sources and javadoc) with the same files on repo1.maven.org, byte for
+byte (`cmp`) or by the `.sha1` next to each. The `.asc` signatures are not reproducible; check them with `gpg --verify`
+instead.
 
 ```sh
 ./mvnw verify                 # compile with -Xlint:all -Werror, tests (JUnit 6)
@@ -174,6 +191,6 @@ src/it/consumer/run.sh        # after package: a separate named module uses the 
 ./mvnw verify -P coverage     # JaCoCo report in target/site/jacoco
 ```
 
-How a release is made: [docs/releasing.md](docs/releasing.md).
+How a release is made: [docs/releasing.md](docs/releasing.md); what changed: [CHANGELOG.md](CHANGELOG.md).
 
 Licensed under the [Apache License, Version 2.0](LICENSE).
