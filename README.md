@@ -175,7 +175,7 @@ Never give it the id `descoped-snapshots`: in CI that server holds the publishin
 ## Building
 
 Build with JDK 17 or newer. `./mvnw` (the Maven Wrapper) downloads the pinned Maven, 3.10.2, and checks its SHA-256;
-a Maven of your own works too if it is 3.6.3 or newer (not Maven 4 yet).
+a Maven of your own works too if it is 3.9.0 or newer (not Maven 4 yet).
 
 Builds are reproducible from 3.0.1 on: the jars from a release tag are byte for byte the ones on Maven Central. Build
 with the JDK the release's [CHANGELOG](CHANGELOG.md) section names (the major version is `Build-Jdk-Spec` in the jar's
