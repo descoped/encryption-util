@@ -146,7 +146,7 @@ class DecryptIntoTest {
     }
 
     @Test
-    void aDestinationThatIsTooSmallOrReadOnlyIsRefused() {
+    void aDestinationThatIsTooSmallReadOnlyOrOverlappingIsRefused() {
         try (Secret key = client.generateKey();
              Secret key128 = memory.fromBytes(new byte[16])) {
             byte[] ciphertext = client.encrypt(key, MemorySegment.ofArray(PAYLOAD));
@@ -159,6 +159,14 @@ class DecryptIntoTest {
                     MemorySegment.ofArray(new byte[PAYLOAD.length]).asReadOnly()));
             assertThrows(IllegalArgumentException.class,
                     () -> client.decryptInto(key128, ciphertext, MemorySegment.ofArray(new byte[PAYLOAD.length])));
+            byte[] copy = ciphertext.clone();
+            assertThrows(IllegalArgumentException.class,
+                    () -> client.decryptInto(key, copy, MemorySegment.ofArray(copy)), "decrypting over the ciphertext");
+            assertArrayEquals(ciphertext, copy);
+            byte[] aad = new byte[PAYLOAD.length];
+            assertThrows(IllegalArgumentException.class,
+                    () -> client.decryptInto(key, ciphertext, aad, MemorySegment.ofArray(aad)),
+                    "decrypting over the associated data");
             assertThrows(NullPointerException.class, () -> client.decryptInto(key, ciphertext, null));
             assertThrows(NullPointerException.class,
                     () -> client.decryptInto(key, null, MemorySegment.ofArray(new byte[1])));

@@ -317,8 +317,8 @@ public final class EncryptionClient {
      * @param ciphertext a ciphertext in format 2
      * @param plaintext  where the plaintext goes, heap or native, at least {@link #plaintextLength(byte[])} bytes
      * @return the number of bytes written, {@link #plaintextLength(byte[])}
-     * @throws IllegalArgumentException if the key is not {@value #KEY_LENGTH} bytes, or {@code plaintext} is too small
-     *                                  or read-only
+     * @throws IllegalArgumentException if the key is not {@value #KEY_LENGTH} bytes, or {@code plaintext} is too
+     *                                  small, read-only, or overlaps the ciphertext or the associated data
      * @throws DecryptionException      if the ciphertext is malformed, in another format, was encrypted with another
      *                                  key or associated data, or has been changed
      * @throws SafeBuffersException     if OpenSSL 3 is not found, or it fails; the ciphertext may be intact
@@ -337,16 +337,18 @@ public final class EncryptionClient {
      *
      * <p>The first {@link #plaintextLength(byte[])} bytes of {@code plaintext} receive the plaintext; the rest is not
      * touched. When the call throws, {@code plaintext} holds nothing of the plaintext: a malformed or foreign
-     * ciphertext, a wrong key length or a destination that is too small is refused before anything is written, and
-     * when authentication fails, what was decrypted is zeroed before the exception.
+     * ciphertext, a wrong key length, or a destination that is too small, read-only or overlaps an input is refused
+     * before anything is written, and when authentication fails, what was decrypted is zeroed before the exception.
+     * The plaintext is verified only when the call returns: until then the destination may hold data that is not yet
+     * authentic, so let no other thread read it during the call.
      *
      * @param key            the key the data was encrypted with
      * @param ciphertext     a ciphertext in format 2
      * @param associatedData the associated data given to encrypt; may be empty
      * @param plaintext      where the plaintext goes, heap or native, at least {@link #plaintextLength(byte[])} bytes
      * @return the number of bytes written, {@link #plaintextLength(byte[])}
-     * @throws IllegalArgumentException if the key is not {@value #KEY_LENGTH} bytes, or {@code plaintext} is too small
-     *                                  or read-only
+     * @throws IllegalArgumentException if the key is not {@value #KEY_LENGTH} bytes, or {@code plaintext} is too
+     *                                  small, read-only, or overlaps the ciphertext or the associated data
      * @throws DecryptionException      if the ciphertext is malformed, in another format, was encrypted with another
      *                                  key or associated data, or has been changed
      * @throws SafeBuffersException     if OpenSSL 3 is not found, or it fails; the ciphertext may be intact
@@ -364,8 +366,14 @@ public final class EncryptionClient {
                     + plaintext.byteSize());
         }
         MemorySegment segment = MemorySegment.ofArray(ciphertext);
-        List<MemorySegment> aad = associatedData(segment, associatedData);
         MemorySegment out = plaintext.asSlice(0, length);
+        // Decrypting over the ciphertext or the associated data would corrupt the plaintext (OpenSSL reads behind
+        // where it writes), and a failed tag would then wipe the caller's input.
+        if (segment.asOverlappingSlice(out).isPresent()
+                || MemorySegment.ofArray(associatedData).asOverlappingSlice(out).isPresent()) {
+            throw new IllegalArgumentException("The plaintext's segment overlaps the ciphertext or the associated data");
+        }
+        List<MemorySegment> aad = associatedData(segment, associatedData);
         try {
             key.withSegment(k -> {
                 Aes256Gcm.decrypt(k, segment.asSlice(1, NONCE_LENGTH), aad, segment.asSlice(HEADER_LENGTH), out);

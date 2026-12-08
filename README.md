@@ -91,9 +91,11 @@ byte[] document = new byte[EncryptionClient.plaintextLength(ciphertext)];   // t
 client.decryptInto(key, ciphertext, recordId, MemorySegment.ofArray(document));
 ```
 
-When it throws, the destination holds nothing of the plaintext: a malformed ciphertext or a destination that is too
-small is refused before anything is written, and when authentication fails, what was decrypted is zeroed. Use
-`decrypt`, which returns a `Secret`, for plaintext that is itself a secret.
+When it throws, the destination holds nothing of the plaintext: a malformed ciphertext, or a destination that is too
+small or overlaps the ciphertext or the associated data, is refused before anything is written, and when
+authentication fails, what was decrypted is zeroed. The plaintext is authentic only once the call returns, so no other
+thread should read the destination during it. Use `decrypt`, which returns a `Secret`, for plaintext that is itself a
+secret.
 
 ### With a password
 
@@ -130,7 +132,7 @@ Secret decrypted = client.decrypt(key, ciphertext, recordId);   // DecryptionExc
 |---|---|
 | `DecryptionException` | The ciphertext is malformed, too short or in an unknown format; or it was encrypted with another key or associated data; or it was changed (`decrypt`, `decryptInto`, `plaintextLength`). No plaintext is returned or left anywhere. |
 | `EncryptionException` | OpenSSL cannot encrypt. |
-| `IllegalArgumentException` | The key is not 32 bytes; the password is empty; the salt is shorter than 16 bytes; the PBKDF2 iteration count is below 600,000 or the Argon2id cost below OWASP's minimum; the plaintext is too large for one ciphertext (about 2 GiB); or `decryptInto`'s destination is too small or read-only. |
+| `IllegalArgumentException` | The key is not 32 bytes; the password is empty; the salt is shorter than 16 bytes; the PBKDF2 iteration count is below 600,000 or the Argon2id cost below OWASP's minimum; the plaintext is too large for one ciphertext (about 2 GiB); or `decryptInto`'s destination is too small, read-only, or overlaps the ciphertext or the associated data. |
 | `SafeBuffersException` | OpenSSL 3 (or, for Argon2id, 3.2) is not found, or guarded memory cannot be set up or is exhausted (`SecretMemory.create`, and any call that makes a `Secret`: `generateKey`, `deriveKey`, `deriveKeyWithPbkdf2`, `decrypt`; also `generateSalt`). It says nothing about the ciphertext. |
 | `NullPointerException` | Any argument is `null`. |
 
