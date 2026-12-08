@@ -8,11 +8,10 @@
 [![Coverage](https://sonarcloud.io/api/project_badges/measure?project=descoped_encryption-util&metric=coverage)](https://sonarcloud.io/summary/new_code?id=descoped_encryption-util)
 
 Authenticated encryption for Java with **XAES-256-GCM** (AES-256-GCM with a 192-bit nonce, 128-bit tag), and key
-derivation from a password with
-**Argon2id** (or PBKDF2-HMAC-SHA256 where FIPS 140 requires it), with **every key, password and plaintext kept off
-the Java heap**. Keys and plaintexts live in guarded native memory from
-[safe-buffers](https://github.com/descoped/safe-buffers-project), locked, out of core dumps and wiped when closed, and the
-cryptography runs in OpenSSL 3 on that memory in place, through Java's Foreign Function & Memory API. No key or
+derivation from a password with **Argon2id** (or PBKDF2-HMAC-SHA256 where FIPS 140 requires it), with **every key,
+password and plaintext kept off the Java heap**. Keys and plaintexts live in guarded native memory from
+[safe-buffers](https://github.com/descoped/safe-buffers-project), locked, out of core dumps and wiped when closed, and
+the cryptography runs in OpenSSL 3 on that memory in place, through Java's Foreign Function & Memory API. No key or
 plaintext is ever copied into a Java array, so none ends up in a heap dump.
 
 - Java 25 or newer; Linux or macOS on x86_64 or aarch64, with OpenSSL 3 (3.2 or later for Argon2id).

@@ -36,6 +36,7 @@ class EncryptionClientTest {
     private static final int NONCE_LENGTH = 24;
     private static final int TAG_LENGTH = 16;
     private static final int KEY_LENGTH = 32;
+    private static final int MAX_KEY_ID_LENGTH = 64;
     /** The key id the tests encrypt with. */
     static final byte[] ID = "test-key-1".getBytes(StandardCharsets.UTF_8);
     private static final int HEADER_LENGTH = 2 + ID.length + NONCE_LENGTH;
@@ -132,7 +133,7 @@ class EncryptionClientTest {
             try (Secret decrypted = client.decrypt(key, noId)) {
                 assertArrayEquals(PAYLOAD, bytes(decrypted));
             }
-            byte[] longest = new byte[EncryptionClient.MAX_KEY_ID_LENGTH];
+            byte[] longest = new byte[MAX_KEY_ID_LENGTH];
             Arrays.fill(longest, (byte) 'k');
             byte[] ciphertext = client.encrypt(key, longest, MemorySegment.ofArray(PAYLOAD));
             assertArrayEquals(longest, EncryptionClient.keyId(ciphertext));
@@ -145,13 +146,13 @@ class EncryptionClientTest {
     @Test
     void aKeyIdThatIsTooLongIsRefused() {
         try (Secret key = client.generateKey()) {
-            byte[] tooLong = new byte[EncryptionClient.MAX_KEY_ID_LENGTH + 1];
+            byte[] tooLong = new byte[MAX_KEY_ID_LENGTH + 1];
             assertThrows(IllegalArgumentException.class,
                     () -> client.encrypt(key, tooLong, MemorySegment.ofArray(PAYLOAD)));
             assertThrows(NullPointerException.class, () -> client.encrypt(key, null, MemorySegment.ofArray(PAYLOAD)));
 
             byte[] ciphertext = client.encrypt(key, ID, MemorySegment.ofArray(PAYLOAD));
-            ciphertext[1] = (byte) (EncryptionClient.MAX_KEY_ID_LENGTH + 1);
+            ciphertext[1] = (byte) (MAX_KEY_ID_LENGTH + 1);
             DecryptionException e = assertThrows(DecryptionException.class, () -> EncryptionClient.keyId(ciphertext));
             assertEquals("Key id is longer than 64 bytes: 65", e.getMessage());
             ciphertext[1] = (byte) 0xff;
