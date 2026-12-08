@@ -79,8 +79,24 @@ A key you already hold, for example from a KMS or a mounted secret file, goes in
 `memory.read(channel, 32)` (straight from the file or channel) or `memory.fromBytes(bytes)` (copies and wipes your
 array). It must be 32 bytes.
 
-Plaintext that is not secret, such as bulk data you encrypt at rest, can be given as a heap segment:
-`client.encrypt(key, MemorySegment.ofArray(bytes))`. It is read where it is. Decryption always returns a `Secret`.
+### Data that is not secret
+
+Plaintext that is not secret, such as documents or records you encrypt at rest, can be given as a heap segment:
+`client.encrypt(key, MemorySegment.ofArray(bytes))`. It is read where it is. `decryptInto` decrypts such a ciphertext
+into memory you give, a heap array or native memory, and uses no guarded memory, so a large plaintext is not bounded by
+the locked-memory limit. The key stays a `Secret`:
+
+```java
+byte[] document = new byte[EncryptionClient.plaintextLength(ciphertext)];   // the ciphertext's length less 29
+client.decryptInto(key, ciphertext, recordId, MemorySegment.ofArray(document));
+```
+
+When it throws, the destination holds nothing of the plaintext: a malformed ciphertext, or a destination that is too
+small or overlaps the ciphertext or the associated data, is refused before anything is written, and when
+authentication fails, what was decrypted is zeroed. A heap array receives the plaintext only once it is authentic (it
+is decrypted into native memory first, so the call needs twice the plaintext's size); native memory receives it
+directly, so no other thread should read it during the call. Use `decrypt`, which returns a `Secret`, for plaintext
+that is itself a secret.
 
 ### With a password
 
@@ -115,9 +131,9 @@ Secret decrypted = client.decrypt(key, ciphertext, recordId);   // DecryptionExc
 
 | Exception | When |
 |---|---|
-| `DecryptionException` | The ciphertext is malformed, too short or in an unknown format; or it was encrypted with another key or associated data; or it was changed. No plaintext is returned or left anywhere. |
+| `DecryptionException` | The ciphertext is malformed, too short or in an unknown format; or it was encrypted with another key or associated data; or it was changed (`decrypt`, `decryptInto`, `plaintextLength`). No plaintext is returned or left anywhere. |
 | `EncryptionException` | OpenSSL cannot encrypt. |
-| `IllegalArgumentException` | The key is not 32 bytes; the password is empty; the salt is shorter than 16 bytes; the PBKDF2 iteration count is below 600,000 or the Argon2id cost below OWASP's minimum; or the plaintext is too large for one ciphertext (about 2 GiB). |
+| `IllegalArgumentException` | The key is not 32 bytes; the password is empty; the salt is shorter than 16 bytes; the PBKDF2 iteration count is below 600,000 or the Argon2id cost below OWASP's minimum; the plaintext is too large for one ciphertext (about 2 GiB); or `decryptInto`'s destination is too small, read-only, or overlaps the ciphertext or the associated data. |
 | `SafeBuffersException` | OpenSSL 3 (or, for Argon2id, 3.2) is not found, or guarded memory cannot be set up or is exhausted (`SecretMemory.create`, and any call that makes a `Secret`: `generateKey`, `deriveKey`, `deriveKeyWithPbkdf2`, `decrypt`; also `generateSalt`). It says nothing about the ciphertext. |
 | `NullPointerException` | Any argument is `null`. |
 
@@ -151,7 +167,7 @@ Rotate keys well before that.
 | `new EncryptionClient(Algorithm.AES128 / AES256)` | `new EncryptionClient(SecretMemory)`; AES-256 only, `Algorithm` is gone |
 | `SecretKey` keys; `importKey(byte[])` | `Secret` keys; `memory.fromBytes(bytes)` or `memory.read(channel, 32)` |
 | `encrypt(SecretKey, byte[] plaintext[, aad])` | `encrypt(Secret, Secret or MemorySegment plaintext[, aad])` |
-| `decrypt(...)` returns `byte[]` | `decrypt(...)` returns a `Secret` |
+| `decrypt(...)` returns `byte[]` | `decrypt(...)` returns a `Secret`; `decryptInto(..., MemorySegment)` writes data that is not secret into your array or memory |
 | `deriveKey(char[], salt)`: PBKDF2, 600,000 iterations | `deriveKey(Secret, salt)`: Argon2id; PBKDF2 is `deriveKeyWithPbkdf2(Secret, salt)` |
 | `LEGACY_PBKDF2_ITERATIONS` (65,536) accepted | At least 600,000 iterations |
 | Reads format 1 (2.x) and format 2 | Reads and writes format 2 only |

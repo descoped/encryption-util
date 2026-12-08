@@ -15,7 +15,9 @@ import javax.crypto.SecretKeyFactory;
 import javax.crypto.spec.GCMParameterSpec;
 import javax.crypto.spec.PBEKeySpec;
 import javax.crypto.spec.SecretKeySpec;
+import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
+import java.lang.foreign.ValueLayout;
 import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
 import java.util.HexFormat;
@@ -65,6 +67,27 @@ class KnownAnswerTest {
         try (Secret key = memory.fromBytes(KEY.clone());
              Secret plaintext = client.decrypt(key, HEX.parseHex(ciphertextHex), aad)) {
             assertEquals(PLAINTEXT, new String(EncryptionClientTest.bytes(plaintext), StandardCharsets.UTF_8));
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "'', 02fd68025f5273cda6dc0d30ec36f73f99c885e3b94f7213e0be6c3e97512e8dbfad15b82a6340365883f7361f1c4e637d4a3035afd5d62b9725f30de798beee03699c4d3e116d",
+            "record-42, 027d02248dc774c31c1c5d85a75b0f6d7ea118444cea090db32f6927ca74e325e4a56148a65d1ba961a2659bc18052a960dfcd1fb8aa8edb14c881a7afad7180bc7d0e9ea91ed9"
+    })
+    void decryptsKnownFormatTwoCiphertextsIntoHeapAndNativeMemory(String associatedData, String ciphertextHex) {
+        byte[] aad = associatedData.getBytes(StandardCharsets.UTF_8);
+        byte[] ciphertext = HEX.parseHex(ciphertextHex);
+        byte[] expected = PLAINTEXT.getBytes(StandardCharsets.UTF_8);
+        try (Secret key = memory.fromBytes(KEY.clone());
+             Arena arena = Arena.ofConfined()) {
+            assertEquals(expected.length, EncryptionClient.plaintextLength(ciphertext));
+            byte[] heap = new byte[expected.length];
+            assertEquals(expected.length, client.decryptInto(key, ciphertext, aad, MemorySegment.ofArray(heap)));
+            assertArrayEquals(expected, heap);
+            MemorySegment out = arena.allocate(expected.length);
+            assertEquals(expected.length, client.decryptInto(key, ciphertext, aad, out));
+            assertArrayEquals(expected, out.toArray(ValueLayout.JAVA_BYTE));
         }
     }
 

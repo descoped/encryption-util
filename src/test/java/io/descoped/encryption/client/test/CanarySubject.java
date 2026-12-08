@@ -7,16 +7,19 @@ import io.descoped.safe.test.support.HeapDump;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
 import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.Map;
 
 /**
  * The subject {@link HeapCanaryTest} runs in a child JVM: {@code <canary file> <dump file> <mode>}. It reads the canary
- * into guarded memory and hands it only to {@link EncryptionClient}, as the plaintext, the key or the password, then
+ * into guarded memory and hands it only to {@link EncryptionClient}, as the plaintext, the key or the password (the
+ * plaintext decrypted into native memory by {@code decryptInto} is compared there and wiped), then
  * dumps the heap. It prints {@code ROUND TRIP true} when the operation gave the right result.
  */
 public final class CanarySubject {
@@ -29,8 +32,8 @@ public final class CanarySubject {
     /**
      * Runs one mode.
      *
-     * @param args the canary file, the dump file and the mode: {@code plaintext}, {@code key}, {@code argon2id} or
-     *             {@code pbkdf2}
+     * @param args the canary file, the dump file and the mode: {@code plaintext}, {@code key}, {@code argon2id},
+     *             {@code pbkdf2}, {@code decrypt-into-key} or {@code decrypt-into-native}
      * @throws IOException if the canary cannot be read or the heap cannot be dumped
      */
     public static void main(String[] args) throws IOException {
@@ -72,6 +75,31 @@ public final class CanarySubject {
                     try (Secret key = client.deriveKeyWithPbkdf2(canary, client.generateSalt());
                          Secret plaintext = client.generateKey()) {
                         yield roundTrip(client, key, plaintext);
+                    }
+                }
+                // The first 32 bytes of the canary as the key of decryptInto, into a heap array.
+                case "decrypt-into-key" -> {
+                    try (Secret key = memory.allocate(EncryptionClient.KEY_LENGTH, out -> canary.withSegment(s -> {
+                        MemorySegment.copy(s, 0, out, 0, EncryptionClient.KEY_LENGTH);
+                        return null;
+                    }))) {
+                        byte[] plaintext = "not a secret".getBytes(StandardCharsets.UTF_8);
+                        byte[] ciphertext = client.encrypt(key, MemorySegment.ofArray(plaintext), CONTEXT);
+                        byte[] out = new byte[EncryptionClient.plaintextLength(ciphertext)];
+                        client.decryptInto(key, ciphertext, CONTEXT, MemorySegment.ofArray(out));
+                        yield Arrays.equals(plaintext, out);
+                    }
+                }
+                // The canary as the plaintext, decrypted by decryptInto into native memory, which is then wiped.
+                case "decrypt-into-native" -> {
+                    try (Secret key = client.generateKey();
+                         Arena arena = Arena.ofConfined()) {
+                        byte[] ciphertext = client.encrypt(key, canary, CONTEXT);
+                        MemorySegment out = arena.allocate(EncryptionClient.plaintextLength(ciphertext));
+                        client.decryptInto(key, ciphertext, CONTEXT, out);
+                        boolean same = canary.withSegment(s -> s.mismatch(out) == -1);
+                        out.fill((byte) 0);
+                        yield same;
                     }
                 }
                 default -> throw new IllegalArgumentException(mode);
