@@ -20,8 +20,8 @@ plaintext is ever copied into a Java array, so none ends up in a heap dump.
 - Every encryption uses a fresh random 96-bit nonce from OpenSSL's generator, never the caller's. Each ciphertext
   records its format and nonce.
 - Optional associated data binds a ciphertext to its context, such as a record id or a tenant.
-- Decryption verifies the whole ciphertext before any plaintext exists. A wrong key, wrong associated data or a
-  changed byte fails with `DecryptionException`.
+- Decryption returns no plaintext unless the whole ciphertext is authentic: a wrong key, wrong associated data or a
+  changed byte fails with `DecryptionException`, and what was decrypted is wiped.
 - Immutable and thread-safe; nothing is logged.
 
 ```xml
@@ -118,7 +118,7 @@ Secret decrypted = client.decrypt(key, ciphertext, recordId);   // DecryptionExc
 | `DecryptionException` | The ciphertext is malformed, too short or in an unknown format; or it was encrypted with another key or associated data; or it was changed. No plaintext is returned or left anywhere. |
 | `EncryptionException` | OpenSSL cannot encrypt. |
 | `IllegalArgumentException` | The key is not 32 bytes; the password is empty; the salt is shorter than 16 bytes; the PBKDF2 iteration count is below 600,000 or the Argon2id cost below OWASP's minimum; or the plaintext is too large for one ciphertext (about 2 GiB). |
-| `SafeBuffersException` | OpenSSL 3 (or, for Argon2id, 3.2) is not found, or guarded memory cannot be set up (`generateKey`, `generateSalt`, `deriveKey`, `deriveKeyWithPbkdf2`, `SecretMemory.create`). |
+| `SafeBuffersException` | OpenSSL 3 (or, for Argon2id, 3.2) is not found, or guarded memory cannot be set up or is exhausted (`SecretMemory.create`, and any call that makes a `Secret`: `generateKey`, `deriveKey`, `deriveKeyWithPbkdf2`, `decrypt`; also `generateSalt`). It says nothing about the ciphertext. |
 | `NullPointerException` | Any argument is `null`. |
 
 Messages never contain keys, passwords or plaintext.

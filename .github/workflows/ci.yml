@@ -79,13 +79,14 @@ jobs:
         run: src/it/consumer/run.sh
 
   # The tests with OpenSSL 3.5 (the image's), where Argon2id is available: with ENCRYPTION_UTIL_REQUIRE_ARGON2 set,
-  # an Argon2id test fails rather than being skipped. The image's JDK is the latest 25.
+  # an Argon2id test fails rather than being skipped. The image's JDK is the latest 25: its tag is the baseline's
+  # third copy, next to the POM and .java-version. Pinned by digest; Renovate keeps the digest current.
   openssl:
     name: Build (OpenSSL 3.5)
     runs-on: ubuntu-latest
     timeout-minutes: 20
     container:
-      image: maven:3-eclipse-temurin-25
+      image: maven:3-eclipse-temurin-25@sha256:b4410cb65ff3657c711920266bb61a6aa66604e844a60de1524410bf90c30a3e
     env:
       ENCRYPTION_UTIL_REQUIRE_ARGON2: 'true'
     steps:

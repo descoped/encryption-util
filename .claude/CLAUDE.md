@@ -17,7 +17,8 @@ changes, including the ciphertext format table.
 
 - **Java 25 baseline** (`java.version` 25 in the POM, the same number in `.java-version`): every class file is Java 25
   whatever JDK builds it. CI builds and tests on that JDK (`ci.yml`, set up from `.java-version`), and once more in
-  an OpenSSL 3.5 image, where the Argon2id tests must run. Change the baseline in both files together. Nothing above Java 25 in main or test code, and no preview
+  an OpenSSL 3.5 image, where the Argon2id tests must run. Change the baseline in all three together: the POM,
+  `.java-version` and that image's tag in `ci.yml`. Nothing above Java 25 in main or test code, and no preview
   features.
 - **JPMS first.** Exported: `io.descoped.encryption.client` only; `requires transitive io.descoped.safe`, because
   `Secret` and `SecretMemory` are in the API. Users never need `opens`. This module makes no restricted call: users

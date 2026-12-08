@@ -270,6 +270,8 @@ public final class EncryptionClient {
      * @throws IllegalArgumentException if the key is not {@value #KEY_LENGTH} bytes
      * @throws DecryptionException      if the ciphertext is malformed, in another format, was encrypted with another
      *                                  key or associated data, or has been changed
+     * @throws SafeBuffersException     if guarded memory for the plaintext cannot be allocated, or OpenSSL 3 is not
+     *                                  found or fails; the ciphertext may be intact
      */
     public Secret decrypt(Secret key, byte[] ciphertext) {
         return decrypt(key, ciphertext, NO_DATA);
@@ -287,6 +289,8 @@ public final class EncryptionClient {
      * @throws IllegalArgumentException if the key is not {@value #KEY_LENGTH} bytes
      * @throws DecryptionException      if the ciphertext is malformed, in another format, was encrypted with another
      *                                  key or associated data, or has been changed
+     * @throws SafeBuffersException     if guarded memory for the plaintext cannot be allocated, or OpenSSL 3 is not
+     *                                  found or fails; the ciphertext may be intact
      */
     public Secret decrypt(Secret key, byte[] ciphertext, byte[] associatedData) {
         checkKey(key);
@@ -305,8 +309,6 @@ public final class EncryptionClient {
                     associatedData(segment, associatedData), segment.asSlice(HEADER_LENGTH));
         } catch (AuthenticationException e) {
             throw new DecryptionException("Authentication failed: wrong key or associated data, or the ciphertext was changed", e);
-        } catch (SafeBuffersException e) {
-            throw new DecryptionException("Decryption failed", e);
         }
     }
 
