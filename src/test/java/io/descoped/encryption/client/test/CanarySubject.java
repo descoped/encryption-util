@@ -24,6 +24,8 @@ import java.util.Map;
  */
 public final class CanarySubject {
 
+    private static final byte[] KEY_ID = "canary-key".getBytes(StandardCharsets.UTF_8);
+
     private static final byte[] CONTEXT = "record-42".getBytes(StandardCharsets.UTF_8);
 
     private CanarySubject() {
@@ -84,7 +86,7 @@ public final class CanarySubject {
                         return null;
                     }))) {
                         byte[] plaintext = "not a secret".getBytes(StandardCharsets.UTF_8);
-                        byte[] ciphertext = client.encrypt(key, MemorySegment.ofArray(plaintext), CONTEXT);
+                        byte[] ciphertext = client.encrypt(key, KEY_ID, MemorySegment.ofArray(plaintext), CONTEXT);
                         byte[] out = new byte[EncryptionClient.plaintextLength(ciphertext)];
                         client.decryptInto(key, ciphertext, CONTEXT, MemorySegment.ofArray(out));
                         yield Arrays.equals(plaintext, out);
@@ -94,7 +96,7 @@ public final class CanarySubject {
                 case "decrypt-into-native" -> {
                     try (Secret key = client.generateKey();
                          Arena arena = Arena.ofConfined()) {
-                        byte[] ciphertext = client.encrypt(key, canary, CONTEXT);
+                        byte[] ciphertext = client.encrypt(key, KEY_ID, canary, CONTEXT);
                         MemorySegment out = arena.allocate(EncryptionClient.plaintextLength(ciphertext));
                         client.decryptInto(key, ciphertext, CONTEXT, out);
                         boolean same = canary.withSegment(s -> s.mismatch(out) == -1);
@@ -111,7 +113,7 @@ public final class CanarySubject {
 
     /** Encrypts {@code plaintext} into a heap array (ciphertext is not secret), decrypts it, and compares. */
     private static boolean roundTrip(EncryptionClient client, Secret key, Secret plaintext) {
-        byte[] ciphertext = client.encrypt(key, plaintext, CONTEXT);
+        byte[] ciphertext = client.encrypt(key, KEY_ID, plaintext, CONTEXT);
         try (Secret decrypted = client.decrypt(key, ciphertext, CONTEXT)) {
             return decrypted.contentEquals(plaintext);
         }

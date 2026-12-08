@@ -6,6 +6,7 @@ import io.descoped.safe.Secret;
 import io.descoped.safe.SecretMemory;
 
 import java.lang.foreign.MemorySegment;
+import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.Map;
 import java.util.Random;
@@ -16,6 +17,8 @@ import java.util.Random;
  * memory, while {@code decrypt}, whose plaintext is a {@link Secret} in locked memory, is refused.
  */
 public final class LockedMemorySubject {
+
+    private static final byte[] KEY_ID = "canary-key".getBytes(StandardCharsets.UTF_8);
 
     /** The plaintext's size: far beyond the limit the test sets. */
     static final int LENGTH = 64 << 20;
@@ -40,7 +43,7 @@ public final class LockedMemorySubject {
     private static void run(EncryptionClient client, Secret key) {
         byte[] plaintext = new byte[LENGTH];
         new Random(42).nextBytes(plaintext);
-        byte[] ciphertext = client.encrypt(key, MemorySegment.ofArray(plaintext));
+        byte[] ciphertext = client.encrypt(key, KEY_ID, MemorySegment.ofArray(plaintext));
 
         byte[] out = new byte[EncryptionClient.plaintextLength(ciphertext)];
         client.decryptInto(key, ciphertext, MemorySegment.ofArray(out));

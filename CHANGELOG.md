@@ -15,21 +15,26 @@
 ## 4.0.0
 
 Keys, passwords and plaintexts never touch the Java heap: they live in guarded native memory, and OpenSSL encrypts and
-derives on that memory in place. A breaking release: Java 25, a new API on `Secret`, and Argon2id for passwords.
+derives on that memory in place. A breaking release: Java 25, a new API on `Secret`, a new ciphertext format with
+XAES-256-GCM and a key id, and Argon2id for passwords.
 
 ### Highlights
 
 - **Off the heap.** Keys, passwords and decrypted plaintexts are `Secret`s in [safe-buffers](https://github.com/descoped/safe-buffers-project)'
-  guarded memory: locked, out of core dumps, wiped when closed. AES-256-GCM, Argon2id and PBKDF2 run in OpenSSL 3
+  guarded memory: locked, out of core dumps, wiped when closed. XAES-256-GCM, Argon2id and PBKDF2 run in OpenSSL 3
   through the Foreign Function & Memory API, reading that memory where it is, so no heap dump holds a key or a
   plaintext. Tests take a heap dump after each operation and search it for the secret.
 - **Argon2id** (RFC 9106, OWASP's first choice) derives keys from passwords: 64 MiB, 3 passes, 4 lanes by default.
   PBKDF2-HMAC-SHA256 at 600,000 iterations stays for FIPS 140 platforms, as `deriveKeyWithPbkdf2`.
-- **AES-256 only**, with the nonce made by OpenSSL's generator for every encryption, never by the caller.
+- **XAES-256-GCM** ([C2SP](https://c2sp.org/XAES-256-GCM)): AES-256-GCM with a random 192-bit nonce, made by
+  OpenSSL's generator for every encryption, never by the caller. One key can safely encrypt about 2^80 messages, where
+  AES-GCM's 96-bit nonces allowed 2^32.
+- **Key rotation.** Each ciphertext carries a key id, authenticated, which you choose when you encrypt and read with
+  `keyId(ciphertext)`: write with the newest key, read with the key the id names.
 - **Data that is not secret** decrypts into your own memory with `decryptInto`, a heap array or native memory, sized
   by `plaintextLength`. It uses no guarded memory, so a large document is not bounded by the locked-memory limit;
   the key stays a `Secret`. `decrypt` still returns a `Secret`, for plaintext that is itself a secret.
-- **Format 2 only.** The format is unchanged: a format 2 ciphertext decrypts with the same key.
+- **Format 3 only**: format byte, key id, 24-byte nonce, data and tag; the whole header is authenticated.
 
 ### Upgrading from 3.0.1
 
@@ -40,10 +45,11 @@ derives on that memory in place. A breaking release: Java 25, a new API on `Secr
   plaintexts are gone. Plaintext is a `Secret`, or a `MemorySegment` for data that is not secret.
 - `deriveKey` is Argon2id; the 3.x derivation (PBKDF2, 600,000 iterations) is `deriveKeyWithPbkdf2`, with the same
   key for the same password and salt. `LEGACY_PBKDF2_ITERATIONS` is gone.
-- Errors: `DecryptionException` means the ciphertext is not authentic or not in format 2. A problem of the platform,
+- `encrypt` takes the key's id: `encrypt(key, keyId, plaintext[, aad])`, with an empty id if you have one key.
+- Errors: `DecryptionException` means the ciphertext is not authentic or not in format 3. A problem of the platform,
   OpenSSL missing or guarded memory exhausted, is a `SafeBuffersException`, from any call that makes a `Secret`.
-- Format 1 (written by 2.x) is no longer read. Decrypt it, and data whose key came from 65,536 iterations or a salt
-  shorter than 16 bytes, with 3.0.1, and encrypt it again with 4.0.0.
+- No 3.x ciphertext is read: formats 1 and 2 are gone. Decrypt your data with 3.0.1 and encrypt it again with
+  4.0.0. Keys carry over: a 32-byte key as it is, and a key from `deriveKeyWithPbkdf2`.
 - See [Upgrading from 3.x](https://github.com/descoped/encryption-util/blob/master/README.md#upgrading-from-3x).
 
 ### Also in this release

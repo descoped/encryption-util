@@ -5,7 +5,7 @@ Guidance for Claude Code in this repository.
 ## What this is
 
 `io.descoped.encryption:encryption-util`, JPMS module `io.descoped.encryption.util`: authenticated encryption with
-AES-256-GCM and key derivation from a password with Argon2id (or PBKDF2-HMAC-SHA256), for Java services, with every
+XAES-256-GCM and key derivation from a password with Argon2id (or PBKDF2-HMAC-SHA256), for Java services, with every
 key, password and plaintext off the Java heap. Owned by Descoped. It is the specific support Descoped's services need,
 built on [safe-buffers](https://github.com/descoped/safe-buffers-project) (guarded memory and the cryptography through
 OpenSSL 3): this library holds the ciphertext format and the parameter policy, safe-buffers the primitives. A
@@ -34,12 +34,15 @@ changes, including the ciphertext format table.
   secret, are `byte[]`. A plaintext the caller gives as a heap segment, to `encrypt` or as `decryptInto`'s
   destination (for data that is not secret), is the caller's choice; `decrypt` always returns a `Secret`.
 - **Cryptography.**
-  - AES-256-GCM only, with a 128-bit tag, and a fresh 96-bit nonce from safe-buffers' `Aes256Gcm.nonce()` (OpenSSL's
-    generator) on every encryption. Never a caller-supplied nonce, a counter, or a reused nonce.
-  - Format 2: the 13-byte header (format byte and nonce) is the first associated data, so a format byte cannot be
-    changed unnoticed. Any other format byte is refused. `KnownAnswerTest` pins format 2's bytes and each key
-    derivation against independent implementations (the JDK, `openssl kdf`); never change its fixtures to make a test
-    pass.
+  - XAES-256-GCM only (C2SP; safe-buffers' `XAes256Gcm`), with a 128-bit tag, and a fresh 192-bit nonce from
+    `XAes256Gcm.nonce()` (OpenSSL's generator) on every encryption. Never a caller-supplied nonce, a counter, or a
+    reused nonce.
+  - Format 3: `0x03 | k | key id (0 to 64 bytes) | nonce (24)`, then the data and the tag. The whole header is the
+    first associated data, so the format byte, the key id and the nonce cannot be changed unnoticed. Any other format
+    byte is refused. The key id is the caller's, opaque and not secret; the library holds no keys.
+  - `KnownAnswerTest` pins format 3's bytes and each key derivation against independent implementations
+    (XAES-256-GCM on the JDK's JCE, itself checked against C2SP's vectors; the JDK's PBKDF2; `openssl kdf`). Never
+    change its fixtures to make a test pass.
   - A new format gets a new format byte. Existing formats are never changed.
   - Argon2id by default (`ARGON2ID_PARAMETERS`, RFC 9106's recommended cost); PBKDF2-HMAC-SHA256 at the OWASP
     iteration count (`PBKDF2_ITERATIONS`) at the least. Salts must be at least 16 bytes.
