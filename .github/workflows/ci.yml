@@ -65,13 +65,15 @@ jobs:
       - name: The OpenSSL in use
         run: openssl version
 
+      # --update-snapshots: the Maven cache may hold a dependency's SNAPSHOT (safe-buffers) that counts as checked
+      # today, though a newer one is on maven.descoped.io.
       - name: Build, test and Javadoc
         if: github.event_name != 'push'
-        run: ./mvnw --batch-mode --no-transfer-progress verify javadoc:javadoc
+        run: ./mvnw --batch-mode --no-transfer-progress --update-snapshots verify javadoc:javadoc
 
       - name: Build, test, Javadoc and coverage
         if: github.event_name == 'push'
-        run: ./mvnw --batch-mode --no-transfer-progress verify javadoc:javadoc -P coverage
+        run: ./mvnw --batch-mode --no-transfer-progress --update-snapshots verify javadoc:javadoc -P coverage
 
       # Analysis only: a SonarCloud outage or token problem must not stop the SNAPSHOT, so this step does not gate.
       - name: SonarCloud
