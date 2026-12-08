@@ -95,8 +95,9 @@ gh workflow run release.yml -f version="${version:?}" -f step=github-release
 The step `github-release` checks that `$version` is on `repo1.maven.org` and fails at once if not (run it again
 later), then publishes the GitHub release `v$version` with the section `## $version` of `CHANGELOG.md` as its notes.
 
-The build is reproducible (`project.build.outputTimestamp`): the jars are the bytes a rebuild of the tag on JDK 25
-gives (the jar's manifest names the JDK in `Build-Jdk-Spec`, the major version only).
+The build is reproducible (`project.build.outputTimestamp`): the jars are the bytes a rebuild of the tag on the same
+JDK gives. The jar's manifest names only the major version (`Build-Jdk-Spec`); the exact one, such as 25.0.2, is in
+the summary of the `Release` run (step "The JDK").
 
 Then set the version in the README's install section to the new release, and publish the next SNAPSHOT: neither the
 release's commits nor a pull request that changes only Markdown start CI on `master`.
