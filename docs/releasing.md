@@ -22,19 +22,19 @@ A release is these things, in this order:
 
 1. **Maven Central**: `io.descoped.encryption:encryption-util`, with sources, Javadoc and GPG signatures. Signed and uploaded from the owner's
    machine; CI never publishes to Central.
-2. **The GitHub release** for the tag `v<version>`, for example `v3.0.2`, with the version's section of
+2. **The GitHub release** for the tag `v<version>`, for example `v4.0.0`, with the version's section of
    `CHANGELOG.md` as its notes. The `Release` workflow publishes it once the version is on Central.
 
-The tag is the version with a `v`, from `v3.0.2` on. Earlier releases keep their tags: `3.0.1`, `3.0.0`, `2.0.1` and
+The tag is the version with a `v`, from `v4.0.0` on. Earlier releases keep their tags: `3.0.1`, `3.0.0`, `2.0.1` and
 `2.0.0`.
 
 ## Before a release
 
 - `master` is green: CI (build, tests, Javadoc, the JPMS consumer smoke test) and SonarCloud.
 - `CHANGELOG.md` has a section `## <version>` with what changed for users, merged in a pull request.
-  It names the JDK 17 the release is built on, in full (`java -version`, for example 17.0.21.0.3): the GitHub release
+  It names the JDK 25 the release is built on, in full (`java -version`, for example 25.0.1): the GitHub release
   takes its notes from this section, and reproducing the jars needs that JDK.
-- The shell that releases runs on JDK 17 (`JAVA_HOME` set to a JDK 17): `java -version` prints the version the
+- The shell that releases runs on JDK 25 (`JAVA_HOME` set to a JDK 25): `java -version` prints the version the
   CHANGELOG section names. Every step runs in that shell.
 - `~/.m2/settings.xml` has the server `central` with the Central Portal token and
   `<repositoryOrigins><repositoryOrigin>https://central.sonatype.com</repositoryOrigin></repositoryOrigins>`. Maven
@@ -50,11 +50,11 @@ The tag is the version with a `v`, from `v3.0.2` on. Earlier releases keep their
 ## The steps
 
 The commands below take the versions from two shell variables; set them first, for this release (the next one is
-`3.0.2`):
+`4.0.0`):
 
 ```sh
-version=3.0.2              # the release
-next=3.0.3-SNAPSHOT        # the development version after it
+version=4.0.0              # the release
+next=4.0.1-SNAPSHOT        # the development version after it
 ```
 
 ### 1. Prepare: version, tag
@@ -90,11 +90,11 @@ temporary `release-settings*.xml`. A deploy from a clone of the tag does
 the same work and writes no settings file. `release:prepare` writes such a file too, but it runs without
 `-P secrets`, so `~/.mavenrc` decrypts no token and the file holds only the unresolved `${env.…}` references.
 
-Run it on JDK 17, the version the CHANGELOG section names: if `java -version` prints another one, stop and switch
+Run it on JDK 25, the version the CHANGELOG section names: if `java -version` prints another one, stop and switch
 (the tag already holds the section, so check it before step 1). The build is reproducible
-(`project.build.outputTimestamp`), and another JDK, even another JDK 17 update, may give other bytes (`Build-Jdk-Spec`
+(`project.build.outputTimestamp`), and another JDK, even another JDK 25 update, may give other bytes (`Build-Jdk-Spec`
 records only the major version), so the CHANGELOG names the JDK in full. 3.0.0 and 3.0.1 were built on JDK 27; from
-3.0.2 on, releases are built on JDK 17, the baseline CI tests on.
+4.0.0 on, releases are built on JDK 25, the baseline CI tests on.
 
 It builds the tag with the profiles `central` and `sign`: every artifact is signed with the GPG key (gpg-agent asks
 for the passphrase), and the bundle is uploaded to the Central Portal. It is not published: the upload waits until the

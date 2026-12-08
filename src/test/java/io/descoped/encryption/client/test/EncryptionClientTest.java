@@ -248,9 +248,7 @@ class EncryptionClientTest {
     void oneClientAndKeyFromManyThreads() throws Exception {
         EncryptionClient client = new EncryptionClient(Algorithm.AES256);
         SecretKey key = client.generateKey();
-        // ExecutorService is AutoCloseable only from Java 19; the baseline is 17.
-        ExecutorService executor = Executors.newFixedThreadPool(8);
-        try {
+        try (ExecutorService executor = Executors.newFixedThreadPool(8)) {
             List<Future<Boolean>> results = new ArrayList<>();
             for (int i = 0; i < 64; i++) {
                 byte[] plaintext = ("message " + i).getBytes(StandardCharsets.UTF_8);
@@ -266,8 +264,6 @@ class EncryptionClientTest {
             for (Future<Boolean> result : results) {
                 assertTrue(result.get());
             }
-        } finally {
-            executor.shutdownNow();
         }
     }
 }
