@@ -19,7 +19,7 @@ derives on that memory in place. A breaking release: Java 25, a new API on `Secr
 
 ### Highlights
 
-- **Off the heap.** Keys, passwords and decrypted plaintexts are `Secret`s in [safe-buffers](https://github.com/descoped/safe-buffers)'
+- **Off the heap.** Keys, passwords and decrypted plaintexts are `Secret`s in [safe-buffers](https://github.com/descoped/safe-buffers-project)'
   guarded memory: locked, out of core dumps, wiped when closed. AES-256-GCM, Argon2id and PBKDF2 run in OpenSSL 3
   through the Foreign Function & Memory API, reading that memory where it is, so no heap dump holds a key or a
   plaintext. Tests take a heap dump after each operation and search it for the secret.

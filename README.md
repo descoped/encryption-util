@@ -10,7 +10,7 @@
 Authenticated encryption for Java with **AES-256-GCM** (128-bit tag), and key derivation from a password with
 **Argon2id** (or PBKDF2-HMAC-SHA256 where FIPS 140 requires it), with **every key, password and plaintext kept off
 the Java heap**. Keys and plaintexts live in guarded native memory from
-[safe-buffers](https://github.com/descoped/safe-buffers), locked, out of core dumps and wiped when closed, and the
+[safe-buffers](https://github.com/descoped/safe-buffers-project), locked, out of core dumps and wiped when closed, and the
 cryptography runs in OpenSSL 3 on that memory in place, through Java's Foreign Function & Memory API. No key or
 plaintext is ever copied into a Java array, so none ends up in a heap dump.
 
@@ -49,7 +49,7 @@ java --enable-native-access=ALL-UNNAMED --class-path ... my.app.Main            
 ```
 
 Guarded memory locks its pages, so the process needs a locked-memory limit (`ulimit -l`) large enough for its
-secrets; safe-buffers' [usage guide](https://github.com/descoped/safe-buffers/blob/main/docs/usage.md) has the
+secrets; safe-buffers' [usage guide](https://github.com/descoped/safe-buffers-project/blob/main/docs/usage.md) has the
 platform details (OpenSSL, `memfd_secret`, containers, seccomp).
 
 Releases need nothing but the dependency: Maven Central is Maven's default repository. What changed in each release:
