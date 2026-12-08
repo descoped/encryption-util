@@ -9,6 +9,7 @@ import io.descoped.safe.crypto.AuthenticationException;
 import io.descoped.safe.crypto.Pbkdf2;
 import io.descoped.safe.crypto.RandomBytes;
 
+import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
 import java.util.List;
@@ -339,8 +340,9 @@ public final class EncryptionClient {
      * touched. When the call throws, {@code plaintext} holds nothing of the plaintext: a malformed or foreign
      * ciphertext, a wrong key length, or a destination that is too small, read-only or overlaps an input is refused
      * before anything is written, and when authentication fails, what was decrypted is zeroed before the exception.
-     * The plaintext is verified only when the call returns: until then the destination may hold data that is not yet
-     * authentic, so let no other thread read it during the call.
+     * A heap destination receives the plaintext only once it is authentic: it is decrypted into native memory of its
+     * own first (twice the plaintext's size during the call). A native destination receives it directly, and until
+     * the call returns may hold data that is not yet authentic, so let no other thread read it during the call.
      *
      * @param key            the key the data was encrypted with
      * @param ciphertext     a ciphertext in format 2
@@ -375,14 +377,35 @@ public final class EncryptionClient {
         }
         List<MemorySegment> aad = associatedData(segment, associatedData);
         try {
-            key.withSegment(k -> {
-                Aes256Gcm.decrypt(k, segment.asSlice(1, NONCE_LENGTH), aad, segment.asSlice(HEADER_LENGTH), out);
-                return null;
-            });
+            if (out.isNative()) {
+                decrypt(key, segment, aad, out);
+            } else {
+                // OpenSSL writes a heap array chunk by chunk before the tag is checked, and the garbage collector may
+                // move the array in between, leaving copies a wipe cannot reach. So the plaintext is decrypted into
+                // native memory of its own (not guarded, so not bounded by the locked-memory limit), and reaches the
+                // heap only once it is authentic.
+                try (Arena arena = Arena.ofConfined()) {
+                    MemorySegment buffer = arena.allocate(length);
+                    try {
+                        decrypt(key, segment, aad, buffer);
+                        MemorySegment.copy(buffer, 0, out, 0, length);
+                    } finally {
+                        buffer.fill((byte) 0);
+                    }
+                }
+            }
             return length;
         } catch (AuthenticationException e) {
             throw authenticationFailed(e);
         }
+    }
+
+    /** Decrypts format 2's body into {@code out}, native memory; safe-buffers zeroes it unless the tag verifies. */
+    private static void decrypt(Secret key, MemorySegment ciphertext, List<MemorySegment> aad, MemorySegment out) {
+        key.withSegment(k -> {
+            Aes256Gcm.decrypt(k, ciphertext.asSlice(1, NONCE_LENGTH), aad, ciphertext.asSlice(HEADER_LENGTH), out);
+            return null;
+        });
     }
 
     /**

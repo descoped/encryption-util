@@ -93,9 +93,10 @@ client.decryptInto(key, ciphertext, recordId, MemorySegment.ofArray(document));
 
 When it throws, the destination holds nothing of the plaintext: a malformed ciphertext, or a destination that is too
 small or overlaps the ciphertext or the associated data, is refused before anything is written, and when
-authentication fails, what was decrypted is zeroed. The plaintext is authentic only once the call returns, so no other
-thread should read the destination during it. Use `decrypt`, which returns a `Secret`, for plaintext that is itself a
-secret.
+authentication fails, what was decrypted is zeroed. A heap array receives the plaintext only once it is authentic (it
+is decrypted into native memory first, so the call needs twice the plaintext's size); native memory receives it
+directly, so no other thread should read it during the call. Use `decrypt`, which returns a `Secret`, for plaintext
+that is itself a secret.
 
 ### With a password
 
