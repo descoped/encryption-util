@@ -1,27 +1,29 @@
 package io.descoped.encryption.client;
 
-import javax.crypto.AEADBadTagException;
-import javax.crypto.Cipher;
-import javax.crypto.KeyGenerator;
-import javax.crypto.Mac;
-import javax.crypto.SecretKey;
-import javax.crypto.SecretKeyFactory;
-import javax.crypto.spec.GCMParameterSpec;
-import javax.crypto.spec.IvParameterSpec;
-import javax.crypto.spec.PBEKeySpec;
-import javax.crypto.spec.SecretKeySpec;
-import javax.security.auth.DestroyFailedException;
-import java.security.GeneralSecurityException;
-import java.security.MessageDigest;
-import java.security.SecureRandom;
-import java.util.Arrays;
+import io.descoped.safe.SafeBuffersException;
+import io.descoped.safe.Secret;
+import io.descoped.safe.SecretMemory;
+import io.descoped.safe.crypto.Aes256Gcm;
+import io.descoped.safe.crypto.Argon2id;
+import io.descoped.safe.crypto.AuthenticationException;
+import io.descoped.safe.crypto.Pbkdf2;
+import io.descoped.safe.crypto.RandomBytes;
+
+import java.lang.foreign.MemorySegment;
+import java.lang.foreign.ValueLayout;
+import java.util.List;
 import java.util.Objects;
 
 /**
- * Authenticated encryption with AES-GCM, and password-based key derivation with PBKDF2-HMAC-SHA256.
+ * Authenticated encryption with AES-256-GCM, and key derivation from a password with Argon2id or PBKDF2-HMAC-SHA256,
+ * with every key, password and plaintext kept off the Java heap.
  *
- * <p>Every call to {@link #encrypt(SecretKey, byte[], byte[])} uses a fresh random 96-bit nonce and produces a
- * self-describing ciphertext in format 2:
+ * <p>Keys, passwords and decrypted plaintexts are {@link Secret}s in guarded native memory (safe-buffers), and the
+ * cryptography runs in OpenSSL on that memory in place: no key or plaintext is ever copied into a Java array. Only the
+ * ciphertext, the salt and the associated data, which are not secret, are Java arrays.
+ *
+ * <p>Every call to {@link #encrypt(Secret, MemorySegment, byte[])} uses a fresh random 96-bit nonce, made by OpenSSL's
+ * generator and never by the caller, and produces a self-describing ciphertext in format 2:
  *
  * <pre>
  * +---------+------------------+----------------------+-------------------+
@@ -30,31 +32,18 @@ import java.util.Objects;
  * </pre>
  *
  * <p>The 13-byte header (format byte and nonce) is authenticated together with the caller's optional associated
- * data, so the format byte cannot be changed without decryption failing.
+ * data, so the format byte cannot be changed without decryption failing. Any other format byte is refused.
  *
- * <p>Format 1 is still decrypted, never written. It has two layouts behind the same format byte: 2.0.0 wrote
- * AES-CBC/PKCS5Padding with an HMAC-SHA256 over IV and data (encrypt-then-MAC, keyed with the AES key), and 2.0.1
- * wrote AES-GCM like format 2 but without associated data. The HMAC is checked before CBC decryption.
- *
- * <p>Instances are immutable and thread-safe. A {@code Cipher} and a {@code SecretKeyFactory} are created per call,
- * because neither is safe for concurrent use.
+ * <p>Instances are immutable and thread-safe. The keys and plaintexts this client returns are allocated in the
+ * {@link SecretMemory} given to the constructor; close each when it is no longer needed.
  *
  * <p>With random nonces, a single key should encrypt no more than 2<sup>32</sup> messages (NIST SP 800-38D, section
  * 8.3). Rotate the key long before that.
  */
 public final class EncryptionClient {
 
-    /**
-     * PBKDF2-HMAC-SHA256 iterations used by {@link #deriveKey(char[], byte[])}: the OWASP Password Storage Cheat
-     * Sheet recommendation.
-     */
-    public static final int PBKDF2_ITERATIONS = 600_000;
-
-    /**
-     * PBKDF2 iterations used by 2.0.0 and 2.0.1. Pass it to {@link #deriveKey(char[], byte[], int)} to derive the keys
-     * that existing 2.x data was encrypted with. It is also the lowest iteration count accepted.
-     */
-    public static final int LEGACY_PBKDF2_ITERATIONS = 65_536;
+    /** The length of a key, in bytes: AES-256. */
+    public static final int KEY_LENGTH = Aes256Gcm.KEY_LENGTH;
 
     /**
      * Shortest accepted salt, in bytes (128 bits, NIST SP 800-132). {@link #generateSalt()} returns salts of this
@@ -62,220 +51,248 @@ public final class EncryptionClient {
      */
     public static final int SALT_LENGTH = 16;
 
-    static final byte FORMAT_1 = 1;
+    /**
+     * The Argon2id cost used by {@link #deriveKey(Secret, byte[])}: RFC 9106's second recommended option, 64 MiB of
+     * memory, 3 passes and 4 lanes.
+     */
+    public static final Argon2id.Parameters ARGON2ID_PARAMETERS = Argon2id.Parameters.RECOMMENDED;
+
+    /**
+     * PBKDF2-HMAC-SHA256 iterations used by {@link #deriveKeyWithPbkdf2(Secret, byte[])}: the OWASP Password Storage
+     * Cheat Sheet recommendation. It is also the fewest accepted.
+     */
+    public static final int PBKDF2_ITERATIONS = 600_000;
+
     static final byte FORMAT_2 = 2;
-    static final int NONCE_LENGTH = 12;
-    static final int TAG_LENGTH = 16;
+    static final int NONCE_LENGTH = Aes256Gcm.NONCE_LENGTH;
+    static final int TAG_LENGTH = Aes256Gcm.TAG_LENGTH;
     static final int HEADER_LENGTH = 1 + NONCE_LENGTH;
 
-    private static final String LEGACY_CIPHER = "AES/CBC/PKCS5Padding";
-    private static final String LEGACY_HMAC = "HmacSHA256";
-    private static final int LEGACY_IV_LENGTH = 16;
-    private static final int LEGACY_HMAC_LENGTH = 32;
+    /** The longest plaintext whose ciphertext still fits in a Java array (which may be a few bytes short of 2 GiB). */
+    private static final long MAX_PLAINTEXT_LENGTH = Integer.MAX_VALUE - 8L - HEADER_LENGTH - TAG_LENGTH;
 
-    private static final String CIPHER = "AES/GCM/NoPadding";
-    private static final String KDF = "PBKDF2WithHmacSHA256";
     private static final byte[] NO_DATA = new byte[0];
-    private static final SecureRandom RANDOM = new SecureRandom();
 
-    private final Algorithm algorithm;
+    private final SecretMemory memory;
 
     /**
-     * Creates a client for the given key size.
+     * Creates a client whose keys and plaintexts are allocated in {@code memory}.
      *
-     * @param algorithm the AES key size of the keys this client generates, derives and accepts
+     * @param memory the guarded memory for the keys this client generates and derives, and the plaintexts it
+     *               decrypts; owned by the caller, who closes it after the secrets in it
      */
-    public EncryptionClient(Algorithm algorithm) {
-        this.algorithm = Objects.requireNonNull(algorithm, "algorithm");
+    public EncryptionClient(SecretMemory memory) {
+        this.memory = Objects.requireNonNull(memory, "memory");
     }
 
     /**
-     * Returns the AES key size of this client.
+     * Generates a random AES-256 key, straight into guarded memory from OpenSSL's private generator. Prefer a random
+     * key, kept in a key management system, to a key derived from a password.
      *
-     * @return the algorithm given to the constructor
+     * @return a new {@value #KEY_LENGTH}-byte key, to close when it is no longer needed
+     * @throws SafeBuffersException if OpenSSL 3 is not found, or its generator fails
      */
-    public Algorithm algorithm() {
-        return algorithm;
+    public Secret generateKey() {
+        return RandomBytes.secret(memory, KEY_LENGTH);
     }
 
     /**
-     * Generates a random AES key. Prefer a random key, kept in a key management system, to a key derived from a
-     * password.
-     *
-     * @return a new key of this client's size
-     * @throws IllegalStateException if the platform has no AES key generator
-     */
-    public SecretKey generateKey() {
-        try {
-            KeyGenerator generator = KeyGenerator.getInstance("AES");
-            generator.init(algorithm.getKeySize(), RANDOM);
-            return generator.generateKey();
-        } catch (GeneralSecurityException e) {
-            throw new IllegalStateException("AES key generation is not available", e);
-        }
-    }
-
-    /**
-     * Generates a random salt for {@link #deriveKey(char[], byte[])}. The salt is not secret; store it next to the
+     * Generates a random salt for {@link #deriveKey(Secret, byte[])}. The salt is not secret; store it next to the
      * ciphertext.
      *
      * @return {@value #SALT_LENGTH} random bytes
+     * @throws SafeBuffersException if OpenSSL 3 is not found, or its generator fails
      */
     public byte[] generateSalt() {
         byte[] salt = new byte[SALT_LENGTH];
-        RANDOM.nextBytes(salt);
+        RandomBytes.fill(MemorySegment.ofArray(salt));
         return salt;
     }
 
     /**
-     * Derives a key from a password with PBKDF2-HMAC-SHA256 and {@value #PBKDF2_ITERATIONS} iterations. The same
-     * password and salt always give the same key.
+     * Derives a key from a password with Argon2id and {@link #ARGON2ID_PARAMETERS}. The same password and salt always
+     * give the same key. Argon2id needs OpenSSL 3.2 or later.
      *
-     * @param password the password; not modified, the caller should clear it after use
+     * @param password the password, for example from {@link SecretMemory#fromChars(char[])} (UTF-8); not empty
      * @param salt     at least {@value #SALT_LENGTH} bytes, unique per password
-     * @return the derived key
+     * @return the derived {@value #KEY_LENGTH}-byte key, to close when it is no longer needed
      * @throws IllegalArgumentException if the password is empty or the salt is too short
-     * @throws IllegalStateException    if the platform has no PBKDF2-HMAC-SHA256
+     * @throws SafeBuffersException     if OpenSSL 3.2 or later is not found, or it fails
      */
-    public SecretKey deriveKey(char[] password, byte[] salt) {
-        return deriveKey(password, salt, PBKDF2_ITERATIONS);
+    public Secret deriveKey(Secret password, byte[] salt) {
+        return deriveKey(password, salt, ARGON2ID_PARAMETERS);
     }
 
     /**
-     * Derives a key from a password with PBKDF2-HMAC-SHA256 and the given number of iterations. Use
-     * {@link #LEGACY_PBKDF2_ITERATIONS} to derive keys made by 2.0.x.
+     * Derives a key from a password with Argon2id at the given cost. The same password, salt and cost always give the
+     * same key, so store the cost with the salt. Argon2id needs OpenSSL 3.2 or later.
      *
-     * @param password   the password; not modified, the caller should clear it after use
+     * @param password   the password, for example from {@link SecretMemory#fromChars(char[])} (UTF-8); not empty
      * @param salt       at least {@value #SALT_LENGTH} bytes, unique per password
-     * @param iterations at least {@value #LEGACY_PBKDF2_ITERATIONS}
-     * @return the derived key
-     * @throws IllegalArgumentException if the password is empty, the salt is too short or the iteration count is
-     *                                  too low
-     * @throws IllegalStateException    if the platform has no PBKDF2-HMAC-SHA256
+     * @param parameters the cost: memory, passes and lanes, at least OWASP's minimum (which the type enforces)
+     * @return the derived {@value #KEY_LENGTH}-byte key, to close when it is no longer needed
+     * @throws IllegalArgumentException if the password is empty or the salt is too short
+     * @throws SafeBuffersException     if OpenSSL 3.2 or later is not found, or it fails
      */
-    public SecretKey deriveKey(char[] password, byte[] salt, int iterations) {
-        Objects.requireNonNull(password, "password");
-        Objects.requireNonNull(salt, "salt");
-        if (password.length == 0) {
-            throw new IllegalArgumentException("Password cannot be empty");
-        }
-        if (salt.length < SALT_LENGTH) {
-            throw new IllegalArgumentException("Salt must be at least " + SALT_LENGTH + " bytes, was " + salt.length);
-        }
-        if (iterations < LEGACY_PBKDF2_ITERATIONS) {
-            throw new IllegalArgumentException("Iterations must be at least " + LEGACY_PBKDF2_ITERATIONS + ", was " + iterations);
-        }
-        PBEKeySpec spec = new PBEKeySpec(password, salt, iterations, algorithm.getKeySize());
-        SecretKey derived = null;
-        byte[] encoded = null;
-        try {
-            derived = SecretKeyFactory.getInstance(KDF).generateSecret(spec);
-            encoded = derived.getEncoded();
-            return new SecretKeySpec(encoded, "AES");
-        } catch (GeneralSecurityException e) {
-            throw new IllegalStateException(KDF + " is not available", e);
-        } finally {
-            spec.clearPassword();
-            if (encoded != null) {
-                Arrays.fill(encoded, (byte) 0);
-            }
-            destroy(derived);
-        }
+    public Secret deriveKey(Secret password, byte[] salt, Argon2id.Parameters parameters) {
+        checkPassword(password);
+        checkSalt(salt);
+        Objects.requireNonNull(parameters, "parameters");
+        return Argon2id.derive(memory, password, MemorySegment.ofArray(salt), parameters, KEY_LENGTH);
     }
 
     /**
-     * Wraps raw key bytes, for example a key read from a key management system, as an AES key.
+     * Derives a key from a password with PBKDF2-HMAC-SHA256 and {@value #PBKDF2_ITERATIONS} iterations, for platforms
+     * that must use a FIPS 140 approved function. Prefer {@link #deriveKey(Secret, byte[])}: Argon2id makes guessing
+     * passwords far more expensive.
      *
-     * @param encoded the key, {@code algorithm().getKeySize() / 8} bytes; copied, so the caller may clear it
-     * @return the key
-     * @throws IllegalArgumentException if the length does not match this client's key size
+     * @param password the password, for example from {@link SecretMemory#fromChars(char[])} (UTF-8); not empty
+     * @param salt     at least {@value #SALT_LENGTH} bytes, unique per password
+     * @return the derived {@value #KEY_LENGTH}-byte key, to close when it is no longer needed
+     * @throws IllegalArgumentException if the password is empty or the salt is too short
+     * @throws SafeBuffersException     if OpenSSL 3 is not found, or it fails
      */
-    public SecretKey importKey(byte[] encoded) {
-        Objects.requireNonNull(encoded, "encoded");
-        if (encoded.length * 8 != algorithm.getKeySize()) {
-            throw new IllegalArgumentException("Key must be " + algorithm.getKeySize() / 8 + " bytes for " + algorithm
-                    + ", was " + encoded.length);
-        }
-        return new SecretKeySpec(encoded, "AES");
+    public Secret deriveKeyWithPbkdf2(Secret password, byte[] salt) {
+        return deriveKeyWithPbkdf2(password, salt, PBKDF2_ITERATIONS);
     }
 
     /**
-     * Encrypts and authenticates data. Same as {@link #encrypt(SecretKey, byte[], byte[])} without associated data.
+     * Derives a key from a password with PBKDF2-HMAC-SHA256 and the given number of iterations.
      *
-     * @param key       an AES key of this client's size
-     * @param plaintext the data to encrypt; may be empty
-     * @return the ciphertext in format 2, {@code plaintext.length + 29} bytes
-     * @throws IllegalArgumentException if the key is not an AES key of this client's size
-     * @throws EncryptionException      if the platform cannot encrypt
+     * @param password   the password, for example from {@link SecretMemory#fromChars(char[])} (UTF-8); not empty
+     * @param salt       at least {@value #SALT_LENGTH} bytes, unique per password
+     * @param iterations at least {@value #PBKDF2_ITERATIONS}
+     * @return the derived {@value #KEY_LENGTH}-byte key, to close when it is no longer needed
+     * @throws IllegalArgumentException if the password is empty, the salt is too short or the iteration count is too
+     *                                  low
+     * @throws SafeBuffersException     if OpenSSL 3 is not found, or it fails
      */
-    public byte[] encrypt(SecretKey key, byte[] plaintext) {
+    public Secret deriveKeyWithPbkdf2(Secret password, byte[] salt, int iterations) {
+        checkPassword(password);
+        checkSalt(salt);
+        if (iterations < PBKDF2_ITERATIONS) {
+            throw new IllegalArgumentException("Iterations must be at least " + PBKDF2_ITERATIONS + ", was " + iterations);
+        }
+        return Pbkdf2.derive(memory, password, MemorySegment.ofArray(salt), iterations, KEY_LENGTH);
+    }
+
+    /**
+     * Encrypts and authenticates a secret. Same as {@link #encrypt(Secret, Secret, byte[])} without associated data.
+     *
+     * @param key       a {@value #KEY_LENGTH}-byte key
+     * @param plaintext the secret to encrypt; may be empty
+     * @return the ciphertext in format 2, {@code plaintext.length() + 29} bytes
+     * @throws IllegalArgumentException if the key is not {@value #KEY_LENGTH} bytes, or the plaintext is too large
+     * @throws EncryptionException      if OpenSSL cannot encrypt
+     */
+    public byte[] encrypt(Secret key, Secret plaintext) {
         return encrypt(key, plaintext, NO_DATA);
     }
 
     /**
-     * Encrypts and authenticates data, and binds it to associated data. The associated data is not encrypted and
-     * not part of the result, but the same bytes must be given to {@link #decrypt(SecretKey, byte[], byte[])}. Use
-     * it for context the ciphertext belongs to, such as a record id or a tenant, so a ciphertext cannot be moved to
-     * another record unnoticed.
+     * Encrypts and authenticates a secret, and binds it to associated data, as
+     * {@link #encrypt(Secret, MemorySegment, byte[])} does. The plaintext is read where it is, in guarded memory.
      *
-     * @param key            an AES key of this client's size
-     * @param plaintext      the data to encrypt; may be empty
+     * @param key            a {@value #KEY_LENGTH}-byte key
+     * @param plaintext      the secret to encrypt; may be empty
      * @param associatedData data to authenticate but not encrypt; may be empty
-     * @return the ciphertext in format 2, {@code plaintext.length + 29} bytes
-     * @throws IllegalArgumentException if the key is not an AES key of this client's size
-     * @throws EncryptionException      if the platform cannot encrypt
+     * @return the ciphertext in format 2, {@code plaintext.length() + 29} bytes
+     * @throws IllegalArgumentException if the key is not {@value #KEY_LENGTH} bytes, or the plaintext is too large
+     * @throws EncryptionException      if OpenSSL cannot encrypt
      */
-    public byte[] encrypt(SecretKey key, byte[] plaintext, byte[] associatedData) {
+    public byte[] encrypt(Secret key, Secret plaintext, byte[] associatedData) {
+        Objects.requireNonNull(plaintext, "plaintext");
+        return plaintext.withSegment(segment -> encrypt(key, segment, associatedData));
+    }
+
+    /**
+     * Encrypts and authenticates data. Same as {@link #encrypt(Secret, MemorySegment, byte[])} without associated
+     * data.
+     *
+     * @param key       a {@value #KEY_LENGTH}-byte key
+     * @param plaintext the data to encrypt, native or heap memory; may be empty
+     * @return the ciphertext in format 2, {@code plaintext.byteSize() + 29} bytes
+     * @throws IllegalArgumentException if the key is not {@value #KEY_LENGTH} bytes, or the plaintext is too large
+     * @throws EncryptionException      if OpenSSL cannot encrypt
+     */
+    public byte[] encrypt(Secret key, MemorySegment plaintext) {
+        return encrypt(key, plaintext, NO_DATA);
+    }
+
+    /**
+     * Encrypts and authenticates data, and binds it to associated data. The associated data is not encrypted and not
+     * part of the result, but the same bytes must be given to {@link #decrypt(Secret, byte[], byte[])}. Use it for
+     * context the ciphertext belongs to, such as a record id or a tenant, so a ciphertext cannot be moved to another
+     * record unnoticed.
+     *
+     * <p>The plaintext may be native memory (a secret's segment) or a heap segment
+     * ({@code MemorySegment.ofArray(bytes)}) for data that is not secret; it is read where it is, never copied.
+     *
+     * @param key            a {@value #KEY_LENGTH}-byte key
+     * @param plaintext      the data to encrypt, native or heap memory; may be empty
+     * @param associatedData data to authenticate but not encrypt; may be empty
+     * @return the ciphertext in format 2, {@code plaintext.byteSize() + 29} bytes
+     * @throws IllegalArgumentException if the key is not {@value #KEY_LENGTH} bytes, or the plaintext is too large
+     * @throws EncryptionException      if OpenSSL cannot encrypt
+     */
+    public byte[] encrypt(Secret key, MemorySegment plaintext, byte[] associatedData) {
         checkKey(key);
         Objects.requireNonNull(plaintext, "plaintext");
         Objects.requireNonNull(associatedData, "associatedData");
-        byte[] out = new byte[HEADER_LENGTH + plaintext.length + TAG_LENGTH];
-        out[0] = FORMAT_2;
-        byte[] nonce = new byte[NONCE_LENGTH];
-        RANDOM.nextBytes(nonce);
-        System.arraycopy(nonce, 0, out, 1, NONCE_LENGTH);
+        if (plaintext.byteSize() > MAX_PLAINTEXT_LENGTH) {
+            throw new IllegalArgumentException("Plaintext is too large for one ciphertext: " + plaintext.byteSize()
+                    + " bytes, at most " + MAX_PLAINTEXT_LENGTH);
+        }
+        byte[] out = new byte[HEADER_LENGTH + (int) plaintext.byteSize() + TAG_LENGTH];
+        MemorySegment ciphertext = MemorySegment.ofArray(out);
+        ciphertext.set(ValueLayout.JAVA_BYTE, 0, FORMAT_2);
         try {
-            Cipher cipher = Cipher.getInstance(CIPHER);
-            cipher.init(Cipher.ENCRYPT_MODE, key, new GCMParameterSpec(TAG_LENGTH * 8, nonce));
-            cipher.updateAAD(out, 0, HEADER_LENGTH);
-            if (associatedData.length > 0) {
-                cipher.updateAAD(associatedData);
-            }
-            cipher.doFinal(plaintext, 0, plaintext.length, out, HEADER_LENGTH);
+            Aes256Gcm.Nonce nonce = Aes256Gcm.nonce();
+            nonce.copyTo(ciphertext.asSlice(1, NONCE_LENGTH));
+            List<MemorySegment> aad = associatedData(ciphertext, associatedData);
+            key.withSegment(k -> {
+                Aes256Gcm.encrypt(k, nonce, aad, plaintext, ciphertext.asSlice(HEADER_LENGTH));
+                return null;
+            });
             return out;
-        } catch (GeneralSecurityException e) {
+        } catch (SafeBuffersException e) {
             throw new EncryptionException("Encryption failed", e);
         }
     }
 
     /**
-     * Verifies and decrypts a ciphertext made by {@link #encrypt(SecretKey, byte[])}, or by 2.0.0 or 2.0.1.
+     * Verifies and decrypts a ciphertext made by {@link #encrypt(Secret, MemorySegment)}. Same as
+     * {@link #decrypt(Secret, byte[], byte[])} without associated data.
      *
      * @param key        the key the data was encrypted with
-     * @param ciphertext a ciphertext in format 2, or in format 1 from 2.0.0 or 2.0.1
-     * @return the plaintext
-     * @throws IllegalArgumentException if the key is not an AES key of this client's size
-     * @throws DecryptionException      if the ciphertext is malformed, was encrypted with another key or associated
-     *                                  data, or has been changed
+     * @param ciphertext a ciphertext in format 2
+     * @return the plaintext, in guarded memory, to close when it is no longer needed
+     * @throws IllegalArgumentException if the key is not {@value #KEY_LENGTH} bytes
+     * @throws DecryptionException      if the ciphertext is malformed, in another format, was encrypted with another
+     *                                  key or associated data, or has been changed
+     * @throws SafeBuffersException     if guarded memory for the plaintext cannot be allocated, or OpenSSL 3 is not
+     *                                  found or fails; the ciphertext may be intact
      */
-    public byte[] decrypt(SecretKey key, byte[] ciphertext) {
+    public Secret decrypt(Secret key, byte[] ciphertext) {
         return decrypt(key, ciphertext, NO_DATA);
     }
 
     /**
-     * Verifies and decrypts a ciphertext made by {@link #encrypt(SecretKey, byte[], byte[])}. Nothing is returned
-     * unless the whole ciphertext and the associated data are authentic.
+     * Verifies and decrypts a ciphertext made by {@link #encrypt(Secret, MemorySegment, byte[])}. The
+     * plaintext is written into guarded memory, and nothing of it is returned or left anywhere unless the whole
+     * ciphertext and the associated data are authentic.
      *
      * @param key            the key the data was encrypted with
-     * @param ciphertext     a ciphertext in format 2, or in format 1 from 2.0.0 or 2.0.1 (which only accepts empty
-     *                       associated data)
+     * @param ciphertext     a ciphertext in format 2
      * @param associatedData the associated data given to encrypt; may be empty
-     * @return the plaintext
-     * @throws IllegalArgumentException if the key is not an AES key of this client's size
-     * @throws DecryptionException      if the ciphertext is malformed, was encrypted with another key or associated
-     *                                  data, or has been changed
+     * @return the plaintext, in guarded memory, to close when it is no longer needed
+     * @throws IllegalArgumentException if the key is not {@value #KEY_LENGTH} bytes
+     * @throws DecryptionException      if the ciphertext is malformed, in another format, was encrypted with another
+     *                                  key or associated data, or has been changed
+     * @throws SafeBuffersException     if guarded memory for the plaintext cannot be allocated, or OpenSSL 3 is not
+     *                                  found or fails; the ciphertext may be intact
      */
-    public byte[] decrypt(SecretKey key, byte[] ciphertext, byte[] associatedData) {
+    public Secret decrypt(Secret key, byte[] ciphertext, byte[] associatedData) {
         checkKey(key);
         Objects.requireNonNull(ciphertext, "ciphertext");
         Objects.requireNonNull(associatedData, "associatedData");
@@ -283,107 +300,42 @@ public final class EncryptionClient {
             throw new DecryptionException("Ciphertext is too short: " + ciphertext.length + " bytes");
         }
         byte format = ciphertext[0];
-        if (format != FORMAT_1 && format != FORMAT_2) {
+        if (format != FORMAT_2) {
             throw new DecryptionException("Unsupported ciphertext format: " + format);
         }
-        if (format == FORMAT_1 && associatedData.length > 0) {
-            throw new DecryptionException("Ciphertext format 1 cannot carry associated data");
-        }
-        if (format == FORMAT_1 && isLegacyCbcLayout(ciphertext)) {
-            byte[] plaintext = decryptLegacyCbc(key, ciphertext);
-            if (plaintext != null) {
-                return plaintext;
-            }
-            // The HMAC did not match: a 2.0.1 GCM ciphertext of the same length, or a failure reported below.
-        }
+        MemorySegment segment = MemorySegment.ofArray(ciphertext);
         try {
-            Cipher cipher = Cipher.getInstance(CIPHER);
-            cipher.init(Cipher.DECRYPT_MODE, key, new GCMParameterSpec(TAG_LENGTH * 8, ciphertext, 1, NONCE_LENGTH));
-            if (format == FORMAT_2) {
-                cipher.updateAAD(ciphertext, 0, HEADER_LENGTH);
-                if (associatedData.length > 0) {
-                    cipher.updateAAD(associatedData);
-                }
-            }
-            return cipher.doFinal(ciphertext, HEADER_LENGTH, ciphertext.length - HEADER_LENGTH);
-        } catch (AEADBadTagException e) {
+            return Aes256Gcm.decrypt(memory, key, segment.asSlice(1, NONCE_LENGTH),
+                    associatedData(segment, associatedData), segment.asSlice(HEADER_LENGTH));
+        } catch (AuthenticationException e) {
             throw new DecryptionException("Authentication failed: wrong key or associated data, or the ciphertext was changed", e);
-        } catch (GeneralSecurityException e) {
-            throw new DecryptionException("Decryption failed", e);
         }
     }
 
-    /**
-     * Whether a format-1 ciphertext has the length of the 2.0.0 layout: format byte, 16-byte IV, a whole number of
-     * (at least one) AES-CBC blocks, 32-byte HMAC-SHA256. A 2.0.1 GCM ciphertext can have the same length; the HMAC
-     * tells them apart.
-     */
-    private static boolean isLegacyCbcLayout(byte[] ciphertext) {
-        int blocks = ciphertext.length - 1 - LEGACY_IV_LENGTH - LEGACY_HMAC_LENGTH;
-        return blocks >= LEGACY_IV_LENGTH && blocks % LEGACY_IV_LENGTH == 0;
+    /** The associated data of format 2: the 13-byte header first, then the caller's, if any. */
+    private static List<MemorySegment> associatedData(MemorySegment ciphertext, byte[] associatedData) {
+        MemorySegment header = ciphertext.asSlice(0, HEADER_LENGTH);
+        return associatedData.length == 0 ? List.of(header) : List.of(header, MemorySegment.ofArray(associatedData));
     }
 
-    /**
-     * Decrypts the 2.0.0 layout (encrypt-then-MAC: AES-CBC/PKCS5Padding, then HMAC-SHA256 keyed with the AES key over
-     * IV and encrypted data). The HMAC is checked in constant time before anything is decrypted, so the padding is
-     * never examined for unauthenticated data. Read only: this layout is never written.
-     *
-     * @return the plaintext, or {@code null} if the HMAC does not match
-     */
-    private static byte[] decryptLegacyCbc(SecretKey key, byte[] ciphertext) {
-        byte[] encoded = key.getEncoded();
-        if (encoded == null) {
-            return null;
-        }
-        int dataLength = ciphertext.length - 1 - LEGACY_IV_LENGTH - LEGACY_HMAC_LENGTH;
-        try {
-            Mac mac = Mac.getInstance(LEGACY_HMAC);
-            mac.init(new SecretKeySpec(encoded, LEGACY_HMAC));
-            mac.update(ciphertext, 1, LEGACY_IV_LENGTH + dataLength);
-            byte[] expected = Arrays.copyOfRange(ciphertext, ciphertext.length - LEGACY_HMAC_LENGTH, ciphertext.length);
-            if (!MessageDigest.isEqual(mac.doFinal(), expected)) {
-                return null;
-            }
-            Cipher cipher = Cipher.getInstance(LEGACY_CIPHER);
-            cipher.init(Cipher.DECRYPT_MODE, key, new IvParameterSpec(ciphertext, 1, LEGACY_IV_LENGTH));
-            return cipher.doFinal(ciphertext, 1 + LEGACY_IV_LENGTH, dataLength);
-        } catch (GeneralSecurityException e) {
-            throw new DecryptionException("Decryption failed", e);
-        } finally {
-            Arrays.fill(encoded, (byte) 0);
-        }
-    }
-
-    /**
-     * Clears the provider's intermediate key now rather than when it is garbage collected. A provider whose keys
-     * cannot be destroyed leaves it to the collector.
-     */
-    private static void destroy(SecretKey key) {
-        if (key == null || key.isDestroyed()) {
-            return;
-        }
-        try {
-            key.destroy();
-        } catch (DestroyFailedException e) {
-            // Not supported by this provider: the key is cleared when it is collected.
-        }
-    }
-
-    private void checkKey(SecretKey key) {
+    private static void checkKey(Secret key) {
         Objects.requireNonNull(key, "key");
-        if (!"AES".equalsIgnoreCase(key.getAlgorithm())) {
-            throw new IllegalArgumentException("Key must be an AES key, was " + key.getAlgorithm());
+        if (key.length() != KEY_LENGTH) {
+            throw new IllegalArgumentException("Key must be " + KEY_LENGTH + " bytes for AES-256, was " + key.length());
         }
-        byte[] encoded = key.getEncoded();
-        if (encoded == null) {
-            // A key that cannot be exported, such as one held in a hardware token: the provider checks it.
-            return;
+    }
+
+    private static void checkPassword(Secret password) {
+        Objects.requireNonNull(password, "password");
+        if (password.length() == 0) {
+            throw new IllegalArgumentException("Password cannot be empty");
         }
-        int bits = encoded.length * 8;
-        Arrays.fill(encoded, (byte) 0);
-        if (bits != algorithm.getKeySize()) {
-            throw new IllegalArgumentException("Key must be " + algorithm.getKeySize() + " bits for " + algorithm
-                    + ", was " + bits);
+    }
+
+    private static void checkSalt(byte[] salt) {
+        Objects.requireNonNull(salt, "salt");
+        if (salt.length < SALT_LENGTH) {
+            throw new IllegalArgumentException("Salt must be at least " + SALT_LENGTH + " bytes, was " + salt.length);
         }
     }
 }

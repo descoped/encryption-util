@@ -28,6 +28,9 @@
         <project.build.outputTimestamp>2026-12-08T14:26:05Z</project.build.outputTimestamp>
 
         <junit.version>6.1.3</junit.version>
+        <safe-buffers.version>0.1.0-SNAPSHOT</safe-buffers.version>
+        <!-- Empty unless the coverage profile's JaCoCo agent sets it; surefire's argLine adds native access to it. -->
+        <argLine />
     </properties>
 
     <licenses>
@@ -81,8 +84,20 @@
         </dependencies>
     </dependencyManagement>
 
-    <!-- No runtime dependencies: the library uses the JDK's own JCA providers only. -->
+    <!-- One runtime dependency: safe-buffers, for guarded memory and the cryptography through OpenSSL. -->
     <dependencies>
+        <dependency>
+            <groupId>io.descoped.safe</groupId>
+            <artifactId>safe-buffers</artifactId>
+            <version>${safe-buffers.version}</version>
+        </dependency>
+        <!-- The canary heap-dump harness: proves that keys, passwords and plaintexts stay off the Java heap. -->
+        <dependency>
+            <groupId>io.descoped.safe</groupId>
+            <artifactId>safe-buffers-test-support</artifactId>
+            <version>${safe-buffers.version}</version>
+            <scope>test</scope>
+        </dependency>
         <dependency>
             <groupId>org.junit.jupiter</groupId>
             <artifactId>junit-jupiter</artifactId>
@@ -292,6 +307,11 @@
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-surefire-plugin</artifactId>
                 <version>3.6.1</version>
+                <configuration>
+                    <!-- safe-buffers' guarded memory and OpenSSL binding need native access. @{argLine} keeps what the
+                         coverage profile's JaCoCo agent sets. -->
+                    <argLine>@{argLine} --enable-native-access=io.descoped.safe</argLine>
+                </configuration>
             </plugin>
 
             <plugin>

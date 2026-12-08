@@ -7,23 +7,33 @@
 [![Quality Gate Status](https://sonarcloud.io/api/project_badges/measure?project=descoped_encryption-util&metric=alert_status)](https://sonarcloud.io/summary/new_code?id=descoped_encryption-util)
 [![Coverage](https://sonarcloud.io/api/project_badges/measure?project=descoped_encryption-util&metric=coverage)](https://sonarcloud.io/summary/new_code?id=descoped_encryption-util)
 
-Authenticated encryption for Java with **AES-GCM** (128- or 256-bit keys, 128-bit tag), and password-based key
-derivation with **PBKDF2-HMAC-SHA256**. It runs on the JDK's own cryptography: no runtime dependencies.
+Authenticated encryption for Java with **AES-256-GCM** (128-bit tag), and key derivation from a password with
+**Argon2id** (or PBKDF2-HMAC-SHA256 where FIPS 140 requires it), with **every key, password and plaintext kept off
+the Java heap**. Keys and plaintexts live in guarded native memory from
+[safe-buffers](https://github.com/descoped/safe-buffers), locked, out of core dumps and wiped when closed, and the
+cryptography runs in OpenSSL 3 on that memory in place, through Java's Foreign Function & Memory API. No key or
+plaintext is ever copied into a Java array, so none ends up in a heap dump.
 
-- Java 25 or newer; a named JPMS module, `io.descoped.encryption.util`, that also works on the class path.
-- Every encryption uses a fresh random 96-bit nonce. Each ciphertext records its format and nonce.
+- Java 25 or newer; Linux or macOS on x86_64 or aarch64, with OpenSSL 3 (3.2 or later for Argon2id).
+- A named JPMS module, `io.descoped.encryption.util`, that also works on the class path. Its one dependency is
+  safe-buffers.
+- Every encryption uses a fresh random 96-bit nonce from OpenSSL's generator, never the caller's. Each ciphertext
+  records its format and nonce.
 - Optional associated data binds a ciphertext to its context, such as a record id or a tenant.
-- Decryption verifies the whole ciphertext before returning anything. A wrong key, wrong associated data or a changed
-  byte fails with `DecryptionException`.
+- Decryption returns no plaintext unless the whole ciphertext is authentic: a wrong key, wrong associated data or a
+  changed byte fails with `DecryptionException`, and what was decrypted is wiped.
 - Immutable and thread-safe; nothing is logged.
 
 ```xml
 <dependency>
     <groupId>io.descoped.encryption</groupId>
     <artifactId>encryption-util</artifactId>
-    <version>3.0.1</version>
+    <version>4.0.0</version>
 </dependency>
 ```
+
+4.0.0 is not released yet: until it is, use `4.0.0-SNAPSHOT` (see [Snapshots](#snapshots)). 3.0.1 is the last
+release; 4.0.0 is not compatible with it (see [Upgrading from 3.x](#upgrading-from-3x)).
 
 ```java
 module my.app {
@@ -31,36 +41,64 @@ module my.app {
 }
 ```
 
+safe-buffers makes the native calls, so the JVM grants it native access, and no other module needs it:
+
+```sh
+java --enable-native-access=io.descoped.safe --module-path ... --module my.app/my.app.Main   # module path
+java --enable-native-access=ALL-UNNAMED --class-path ... my.app.Main                         # class path
+```
+
+Guarded memory locks its pages, so the process needs a locked-memory limit (`ulimit -l`) large enough for its
+secrets; safe-buffers' [usage guide](https://github.com/descoped/safe-buffers/blob/main/docs/usage.md) has the
+platform details (OpenSSL, `memfd_secret`, containers, seccomp).
+
 Releases need nothing but the dependency: Maven Central is Maven's default repository. What changed in each release:
 [CHANGELOG.md](CHANGELOG.md).
 
 ## Usage
 
+Everything secret is a `Secret` in a `SecretMemory`, which the application creates once and closes last. Close each
+`Secret` when it is no longer needed; closing wipes it.
+
 ### With a random key (preferred)
 
 ```java
-EncryptionClient client = new EncryptionClient(Algorithm.AES256);
+try (SecretMemory memory = SecretMemory.create(Map.of())) {
+    EncryptionClient client = new EncryptionClient(memory);
 
-SecretKey key = client.generateKey();       // keep it in a key management system or secret store
-byte[] ciphertext = client.encrypt(key, plaintext);
-byte[] plaintext = client.decrypt(key, ciphertext);
+    try (Secret key = client.generateKey()) {                   // 32 random bytes, straight into guarded memory
+        byte[] ciphertext = client.encrypt(key, plaintext);     // plaintext: a Secret, or a MemorySegment
+        try (Secret decrypted = client.decrypt(key, ciphertext)) {
+            decrypted.withSegment(segment -> ...);              // read in place, never copied to the heap
+        }
+    }
+}
 ```
 
-A key you already hold as raw bytes, for example from a KMS or a mounted secret file, is wrapped with
-`client.importKey(bytes)`. It must be 16 bytes for `AES128` and 32 bytes for `AES256`.
+A key you already hold, for example from a KMS or a mounted secret file, goes into guarded memory with
+`memory.read(channel, 32)` (straight from the file or channel) or `memory.fromBytes(bytes)` (copies and wipes your
+array). It must be 32 bytes.
+
+Plaintext that is not secret, such as bulk data you encrypt at rest, can be given as a heap segment:
+`client.encrypt(key, MemorySegment.ofArray(bytes))`. It is read where it is. Decryption always returns a `Secret`.
 
 ### With a password
 
 ```java
-EncryptionClient client = new EncryptionClient(Algorithm.AES256);
-
-byte[] salt = client.generateSalt();                // 16 random bytes; store it with the data, it is not secret
-SecretKey key = client.deriveKey(password, salt);   // PBKDF2-HMAC-SHA256, 600,000 iterations
-Arrays.fill(password, '\0');                        // the library never changes your password array
+byte[] salt = client.generateSalt();                       // 16 random bytes; store it with the data, it is not secret
+try (Secret password = memory.fromChars(chars);            // UTF-8 into guarded memory; chars is wiped
+     Secret key = client.deriveKey(password, salt)) {      // Argon2id: 64 MiB, 3 passes, 4 lanes (RFC 9106)
+    ...
+}
 ```
 
-The same password and salt always give the same key. A salt must be at least 16 bytes. Derivation is deliberately
-slow, so derive a key once and reuse it rather than deriving it per message.
+The same password, salt and cost always give the same key; a salt must be at least 16 bytes. Derivation is
+deliberately slow and memory-hard, so derive a key once and reuse it rather than deriving it per message.
+`deriveKey(password, salt, new Argon2id.Parameters(memoryKiB, passes, lanes))` takes another cost, at least OWASP's
+minimum (19 MiB, 2 passes); store the cost with the salt. Argon2id needs OpenSSL 3.2 or later.
+
+`deriveKeyWithPbkdf2(password, salt)` derives with PBKDF2-HMAC-SHA256 at 600,000 iterations (OWASP), for platforms
+that must use a FIPS 140 approved function. Prefer Argon2id: it makes guessing passwords far more expensive.
 
 ### Associated data
 
@@ -70,24 +108,24 @@ the same bytes. Use it to stop a ciphertext from being copied to another record 
 ```java
 byte[] recordId = "customer/42".getBytes(StandardCharsets.UTF_8);
 byte[] ciphertext = client.encrypt(key, plaintext, recordId);
-byte[] plaintext = client.decrypt(key, ciphertext, recordId);   // DecryptionException with any other record id
+Secret decrypted = client.decrypt(key, ciphertext, recordId);   // DecryptionException with any other record id
 ```
 
 ### Errors
 
 | Exception | When |
 |---|---|
-| `DecryptionException` | The ciphertext is malformed, too short or in an unknown format; or it was encrypted with another key or associated data; or it was changed. Nothing is decrypted. |
-| `EncryptionException` | The platform cannot encrypt (AES-GCM unavailable). |
-| `IllegalArgumentException` | The key is not AES or not this client's size; the password is empty; the salt is shorter than 16 bytes; or the iteration count is below 65,536. |
-| `IllegalStateException` | The platform has no AES key generator or no PBKDF2-HMAC-SHA256 (`generateKey`, `deriveKey`). Every standard JDK has both. |
+| `DecryptionException` | The ciphertext is malformed, too short or in an unknown format; or it was encrypted with another key or associated data; or it was changed. No plaintext is returned or left anywhere. |
+| `EncryptionException` | OpenSSL cannot encrypt. |
+| `IllegalArgumentException` | The key is not 32 bytes; the password is empty; the salt is shorter than 16 bytes; the PBKDF2 iteration count is below 600,000 or the Argon2id cost below OWASP's minimum; or the plaintext is too large for one ciphertext (about 2 GiB). |
+| `SafeBuffersException` | OpenSSL 3 (or, for Argon2id, 3.2) is not found, or guarded memory cannot be set up or is exhausted (`SecretMemory.create`, and any call that makes a `Secret`: `generateKey`, `deriveKey`, `deriveKeyWithPbkdf2`, `decrypt`; also `generateSalt`). It says nothing about the ciphertext. |
 | `NullPointerException` | Any argument is `null`. |
 
 Messages never contain keys, passwords or plaintext.
 
 ## Ciphertext format
 
-Format 2, written by 3.x:
+Format 2:
 
 | Offset | Length | Content |
 |---|---|---|
@@ -97,50 +135,31 @@ Format 2, written by 3.x:
 | 13 + n | 16 | GCM authentication tag |
 
 A ciphertext is the plaintext length plus 29 bytes. The GCM associated data is the 13-byte header followed by the
-caller's associated data. Changing the format byte, for example to downgrade to format 1, therefore fails
-authentication.
-
-Format 1 has two layouts behind the same format byte. 3.x still decrypts both, only without associated data, and
-never writes either:
-
-- **2.0.1**: the format-2 layout with `0x01`, without the header in the associated data.
-- **2.0.0**: `0x01`, a 16-byte IV, AES-CBC/PKCS5Padding data, and an HMAC-SHA256 (keyed with the AES key) over IV and
-  data. The HMAC is checked in constant time before anything is decrypted, which is also how the two layouts are told
-  apart.
+caller's associated data, so changing the format byte fails authentication. Any other format byte is refused.
 
 **Key usage limit:** with random nonces, encrypt no more than 2<sup>32</sup> messages with one key (NIST SP 800-38D).
 Rotate keys well before that.
 
-## Migrating from 2.x
+## Upgrading from 3.x
 
-3.0.0 is a breaking release. Data encrypted by 2.0.0 (AES-CBC with HMAC) and by 2.0.1 (AES-GCM) stays readable.
+4.0.0 is a breaking release; applications change their code, and data whose key no longer derives is encrypted again.
 
-| 2.x | 3.0.0 |
+| 3.x | 4.0.0 |
 |---|---|
-| Java 11 | Java 17 |
-| Depends on `slf4j-api`; failures logged at ERROR | No dependencies, no logging |
-| `encrypt(byte[] key, byte[] data)` (2.0.1), `encrypt(byte[] key, byte[] iv, byte[] data)` (2.0.0), `decrypt(byte[] key, byte[] data)` | `encrypt(SecretKey, byte[])` / `decrypt(SecretKey, byte[])`. Wrap raw bytes with `importKey(byte[])` |
-| `generateSecretKey(password, salt)` | `deriveKey(password, salt)` |
-| `generateNonce()` (2.0.1), `generateIV()` (2.0.0) | Removed: `encrypt` makes the nonce |
-| PBKDF2 with 65,536 iterations | 600,000 (OWASP). **A key derived from the same password and salt is different.** |
-| Any non-empty salt | At least 16 bytes |
-| Empty plaintext rejected | Empty plaintext allowed |
-| Writes format 1 (2.0.0: CBC with HMAC; 2.0.1: GCM) | Writes format 2, reads all three |
+| Java 17 | Java 25, Linux or macOS, OpenSSL 3; `--enable-native-access=io.descoped.safe` |
+| No dependencies, the JDK's JCE | safe-buffers; OpenSSL through the Foreign Function & Memory API |
+| `new EncryptionClient(Algorithm.AES128 / AES256)` | `new EncryptionClient(SecretMemory)`; AES-256 only, `Algorithm` is gone |
+| `SecretKey` keys; `importKey(byte[])` | `Secret` keys; `memory.fromBytes(bytes)` or `memory.read(channel, 32)` |
+| `encrypt(SecretKey, byte[] plaintext[, aad])` | `encrypt(Secret, Secret or MemorySegment plaintext[, aad])` |
+| `decrypt(...)` returns `byte[]` | `decrypt(...)` returns a `Secret` |
+| `deriveKey(char[], salt)`: PBKDF2, 600,000 iterations | `deriveKey(Secret, salt)`: Argon2id; PBKDF2 is `deriveKeyWithPbkdf2(Secret, salt)` |
+| `LEGACY_PBKDF2_ITERATIONS` (65,536) accepted | At least 600,000 iterations |
+| Reads format 1 (2.x) and format 2 | Reads and writes format 2 only |
 
-**Keys derived from a password in 2.x:** derive them with the old iteration count to read existing data:
-
-```java
-SecretKey legacyKey = client.deriveKey(password, salt, EncryptionClient.LEGACY_PBKDF2_ITERATIONS);
-byte[] plaintext = client.decrypt(legacyKey, oldCiphertext);
-```
-
-To move to the stronger derivation, decrypt with the legacy key and re-encrypt with
-`client.deriveKey(password, newSalt)`. Random or imported keys work unchanged.
-
-2.x accepted salts shorter than 16 bytes; 3.0.0 does not, even with the legacy iteration count. If your salt is shorter,
-derive the legacy key with the JDK (`SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")`, 65,536 iterations,
-`PBEKeySpec` with your key size), pass its bytes to `client.importKey(...)` to read the old data, and re-encrypt under a
-key derived from a new 16-byte salt.
+What carries over: a format 2 ciphertext decrypts with the same 32-byte key, and `deriveKeyWithPbkdf2` gives the key
+3.x's `deriveKey` gave for the same password and salt. What doesn't: data in format 1, and data whose key was derived
+with 65,536 iterations or from a salt shorter than 16 bytes. Decrypt such data with 3.x (it reads format 1, and
+takes any key through `importKey`, however it was derived) and encrypt it again with 4.0.0 before switching.
 
 ## Snapshots
 
@@ -174,18 +193,19 @@ Never give it the id `descoped-snapshots`: in CI that server holds the publishin
 
 ## Building
 
-Build with JDK 25 or newer. `./mvnw` (the Maven Wrapper) downloads the pinned Maven, 3.10.2, and checks its SHA-256;
-a Maven of your own works too if it is 3.9.0 or newer (not Maven 4 yet).
+Build with JDK 25 or newer, on Linux or macOS with OpenSSL 3 (`brew install openssl@3` on macOS); the Argon2id tests
+need OpenSSL 3.2 or later and are skipped, and reported as skipped, without it. `./mvnw` (the Maven Wrapper) downloads
+the pinned Maven, 3.10.2, and checks its SHA-256; a Maven of your own works too if it is 3.9.0 or newer (not Maven 4
+yet).
 
-Builds are reproducible from 3.0.1 on: the jars from a release tag are byte for byte the ones on Maven Central. Build
-with the release's JDK (the major version is `Build-Jdk-Spec` in the jar's manifest; 3.0.0 and 3.0.1 were built on JDK
-27, releases from 4.0.0 on are built on JDK 25 by the `Release` workflow) from an LF checkout (`.gitattributes` enforces it): `git checkout <tag> && ./mvnw -P central package
--DskipTests`, then compare `target/*.jar` (main, sources and javadoc) with the same files on repo1.maven.org, byte for
-byte (`cmp`) or by the `.sha1` next to each. The `.asc` signatures are not reproducible; check them with `gpg --verify`
-instead.
+Builds are reproducible: the jars from a release tag are byte for byte the ones on Maven Central. Build with the
+release's JDK (the major version is `Build-Jdk-Spec` in the jar's manifest) from an LF checkout (`.gitattributes`
+enforces it): `git checkout <tag> && ./mvnw -P central package -DskipTests`, then compare `target/*.jar` (main,
+sources and javadoc) with the same files on repo1.maven.org, byte for byte (`cmp`) or by the `.sha1` next to each.
+The `.asc` signatures are not reproducible; check them with `gpg --verify` instead.
 
 ```sh
-./mvnw verify                 # compile with -Xlint:all -Werror, tests (JUnit 6)
+./mvnw verify                 # compile with -Xlint:all -Werror, tests (JUnit 6), the heap-canary tests
 ./mvnw verify javadoc:javadoc # plus Javadoc with doclint; warnings fail the build
 src/it/consumer/run.sh        # after package: a separate named module uses the jar, on the module and class path
 ./mvnw verify -P coverage     # JaCoCo report in target/site/jacoco

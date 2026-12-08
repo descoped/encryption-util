@@ -5,38 +5,47 @@ Guidance for Claude Code in this repository.
 ## What this is
 
 `io.descoped.encryption:encryption-util`, JPMS module `io.descoped.encryption.util`: authenticated encryption with
-AES-GCM and password-based key derivation with PBKDF2-HMAC-SHA256, for Java services. Owned by Descoped. One public
-class does the work (`EncryptionClient`), with `Algorithm` and two exceptions. `README.md` is the user documentation
-and must stay true when behaviour changes, including the ciphertext format table.
+AES-256-GCM and key derivation from a password with Argon2id (or PBKDF2-HMAC-SHA256), for Java services, with every
+key, password and plaintext off the Java heap. Owned by Descoped. It is the specific support Descoped's services need,
+built on [safe-buffers](https://github.com/descoped/safe-buffers) (guarded memory and the cryptography through
+OpenSSL 3): this library holds the ciphertext format and the parameter policy, safe-buffers the primitives. A
+primitive another library could use belongs in safe-buffers, not here. One public class does the work
+(`EncryptionClient`), with two exceptions. `README.md` is the user documentation and must stay true when behaviour
+changes, including the ciphertext format table.
 
 ## Invariants (never violate)
 
 - **Java 25 baseline** (`java.version` 25 in the POM, the same number in `.java-version`): every class file is Java 25
-  whatever JDK builds it. CI builds and tests on that JDK only, in one job (`ci.yml`), set up from `.java-version`.
-  Change the baseline in both files together. Nothing above Java 25 in main or test code, and no preview
+  whatever JDK builds it. CI builds and tests on that JDK (`ci.yml`, set up from `.java-version`), and once more in
+  an OpenSSL 3.5 image, where the Argon2id tests must run. Change the baseline in all three together: the POM,
+  `.java-version` and that image's tag in `ci.yml`. Nothing above Java 25 in main or test code, and no preview
   features.
-- **JPMS first.** Exported: `io.descoped.encryption.client` only. Users never need `opens`.
-- **No runtime dependencies.** The JDK's JCA providers only. Adding a dependency (for example BouncyCastle for
-  Argon2id) is the owner's decision.
+- **JPMS first.** Exported: `io.descoped.encryption.client` only; `requires transitive io.descoped.safe`, because
+  `Secret` and `SecretMemory` are in the API. Users never need `opens`. This module makes no restricted call: users
+  grant native access to `io.descoped.safe` only.
+- **One runtime dependency: safe-buffers.** No other. Adding one is the owner's decision.
+- **No legacy code.** Only the current format and current parameters. Users adapt to a breaking change; the library
+  carries no compatibility path for older formats, iteration counts or salt lengths.
 - **Always the latest stable version** of every library, plugin and action. Pre-releases only on request. Old and
   outdated code and configuration is removed, not carried along.
+- **Off the heap.** A key, password or plaintext is never in a Java array, `String` or heap buffer inside the
+  library: keys, passwords and decrypted plaintexts are `Secret`s, and the cryptography is safe-buffers' (OpenSSL),
+  reading segments in place. Never the JDK's JCE (`Cipher`, `Mac`, `SecretKeyFactory`, `SecureRandom`) for secret
+  material: it copies through heap arrays. Only the ciphertext, the salt and the associated data, which are not
+  secret, are `byte[]`. A plaintext the caller gives as a heap segment is the caller's choice.
 - **Cryptography.**
-  - AES-GCM with a 128-bit tag, and a fresh 96-bit nonce from `SecureRandom` on every encryption. Never a
-    caller-supplied nonce, a counter, or a reused nonce.
+  - AES-256-GCM only, with a 128-bit tag, and a fresh 96-bit nonce from safe-buffers' `Aes256Gcm.nonce()` (OpenSSL's
+    generator) on every encryption. Never a caller-supplied nonce, a counter, or a reused nonce.
   - Format 2: the 13-byte header (format byte and nonce) is the first associated data, so a format byte cannot be
-    changed unnoticed.
-  - **Format 1 stays decryptable** in both of its layouts, without associated data: 2.0.0 (AES-CBC/PKCS5 with an
-    HMAC-SHA256 keyed with the AES key, checked in constant time before any decryption) and 2.0.1 (AES-GCM). Neither is
-    ever written. `LegacyFormatTest` holds known answers produced by the released 2.0.0 and 2.0.1 code; never change
-    those fixtures to make a test pass.
+    changed unnoticed. Any other format byte is refused. `KnownAnswerTest` pins format 2's bytes and each key
+    derivation against independent implementations (the JDK, `openssl kdf`); never change its fixtures to make a test
+    pass.
   - A new format gets a new format byte. Existing formats are never changed.
-  - PBKDF2-HMAC-SHA256 at the OWASP iteration count (`PBKDF2_ITERATIONS`). Salts must be at least 16 bytes. Below
-    `LEGACY_PBKDF2_ITERATIONS` is rejected.
-  - A `Cipher`, `SecretKeyFactory` or `KeyGenerator` is created per call, never shared between threads. A
-    `SecureRandom` may be shared.
+  - Argon2id by default (`ARGON2ID_PARAMETERS`, RFC 9106's recommended cost); PBKDF2-HMAC-SHA256 at the OWASP
+    iteration count (`PBKDF2_ITERATIONS`) at the least. Salts must be at least 16 bytes.
   - Nothing is returned from a failed decryption. A key, password or plaintext never appears in an exception
     message. Nothing is logged.
-  - Intermediate key and password material is cleared. The caller's arrays are never modified.
+  - The caller's arrays are never modified.
 - **Publishing.** Releases only on the owner's word ("release X.Y.Z" approves every step), to Maven Central, by the
   `Release` workflow; SNAPSHOTs only from CI to maven.descoped.io, from `master` only. Never add
   `<distributionManagement>`, and no AWS account ID or CodeArtifact endpoint in any public file (POM, workflow,
@@ -50,6 +59,12 @@ and must stay true when behaviour changes, including the ciphertext format table
   the module path and they reach only the exported API. It is `open` for JUnit only. Never put tests in the library's
   package (a split package): IntelliJ then runs them inside the library module, where `org.junit.jupiter.api` is not
   resolved. The tests write the ciphertext layout out as their own constants and do not read the library's.
+- Surefire runs with `--enable-native-access=io.descoped.safe`. OpenSSL 3 is needed (Homebrew `openssl@3` on macOS).
+  The Argon2id tests need OpenSSL 3.2: without it they are skipped (reported as skipped) after checking the refusal;
+  with `ENCRYPTION_UTIL_REQUIRE_ARGON2` set (CI's OpenSSL 3.5 job) they must run.
+- **The canary gate.** Every public path that touches a key, a password or a plaintext has a case in `HeapCanaryTest`:
+  a child JVM (`CanarySubject`) handles a random canary only through that path and dumps its heap, which must hold no
+  copy of it (safe-buffers-test-support's `HeapCanary`). A new path is not done until its canary case passes.
 
 ## Maven Wrapper
 

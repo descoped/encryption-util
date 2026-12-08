@@ -12,5 +12,6 @@ target/
 # macOS
 .DS_Store
 
-# JVM crash logs
+# JVM crash logs, and heap dumps a failed canary test leaves
 hs_err_pid*
+*.hprof
