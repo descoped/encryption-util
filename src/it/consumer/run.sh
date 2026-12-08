@@ -8,18 +8,19 @@ it="$root/src/it/consumer"
 out="$root/target/it-consumer"
 cd "$root"
 
+release=$(cat .java-version)
 version=$(sed -n 's/^version=//p' target/maven-archiver/pom.properties)
 jar="target/encryption-util-$version.jar"
 
 rm -rf "$out"
 mkdir -p "$out/classes"
-javac --release 17 -Xlint:all -Werror --module-path "$jar" -d "$out/classes" $(find "$it/src" -name '*.java')
+javac --release "$release" -Xlint:all -Werror --module-path "$jar" -d "$out/classes" $(find "$it/src" -name '*.java')
 
 echo "== library module descriptor"
 jar --describe-module --file "$jar"
 
 echo "== jdeps: requires that are missing or unused"
-jdeps --multi-release 17 --module-path "$jar" --check io.descoped.encryption.util
+jdeps --multi-release "$release" --module-path "$jar" --check io.descoped.encryption.util
 
 echo "== module path"
 java --module-path "$jar:$out/classes" --module consumer/consumer.Main module

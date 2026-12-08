@@ -11,10 +11,10 @@ and must stay true when behaviour changes, including the ciphertext format table
 
 ## Invariants (never violate)
 
-- **Java 17 baseline** (`java.version` 17 in the POM, the same number in `.java-version`): every class file is Java 17
+- **Java 25 baseline** (`java.version` 25 in the POM, the same number in `.java-version`): every class file is Java 25
   whatever JDK builds it. CI builds and tests on that JDK only, in one job (`ci.yml`), set up from `.java-version`.
-  Change the baseline in both files together. Nothing above Java 17 in main or test code (for example,
-  `ExecutorService` is not `AutoCloseable` on 17).
+  Change the baseline in both files together. Nothing above Java 25 in main or test code, and no preview
+  features.
 - **JPMS first.** Exported: `io.descoped.encryption.client` only. Users never need `opens`.
 - **No runtime dependencies.** The JDK's JCA providers only. Adding a dependency (for example BouncyCastle for
   Argon2id) is the owner's decision.
@@ -39,7 +39,7 @@ and must stay true when behaviour changes, including the ciphertext format table
   - Intermediate key and password material is cleared. The caller's arrays are never modified.
 - **Publishing.** Releases only by the owner, to Maven Central; SNAPSHOTs only from CI to maven.descoped.io. Never
   add `<distributionManagement>`, and no AWS account ID or CodeArtifact endpoint in any public file (POM, workflow,
-  deployed POM, CI log). How: [releasing](../docs/releasing.md). Tags are `v<version>` from `v3.0.2` on; `3.0.1` and
+  deployed POM, CI log). How: [releasing](../docs/releasing.md). Tags are `v<version>` from `v4.0.0` on; `3.0.1` and
   earlier keep their bare tags.
 
 ## Testing

@@ -3,18 +3,15 @@
 <!-- One section per release, newest first, headed `## <version>` exactly (release.yml finds the notes by it and
      stops if the section is missing). Write it for users: what changed for them, and whether they need to do
      anything. Merge the section in a pull request before release:prepare, so the tag holds it.
-     Releases are built on JDK 17 (3.0.0 and 3.0.1 on JDK 27): each section names the JDK in full. -->
+     Releases are built on the baseline JDK, 25 from 4.0.0 (3.0.0 and 3.0.1 on JDK 27): each section names the JDK in full. -->
 
-## 3.0.2
+## 4.0.0
 
-No change to the library's code or behaviour; nothing to do when upgrading from 3.0.1.
-
-- The release is tagged `v3.0.2`: from this release on, tags carry a `v` (earlier releases keep their tags).
+- Java 25 baseline: the library needs Java 25 or newer.
+- The release is tagged `v4.0.0`: from this release on, tags carry a `v` (earlier releases keep their tags).
 - SNAPSHOTs are now published to Descoped's public SNAPSHOT repository, `https://maven.descoped.io/`, from every merge
   to `master` (see the [README](https://github.com/descoped/encryption-util/blob/master/README.md#snapshots)).
 - How a release is made: [docs/releasing.md](https://github.com/descoped/encryption-util/blob/master/docs/releasing.md).
-
-Built on JDK 17.0.21.0.3 (Homebrew OpenJDK).
 
 ## 3.0.1
 

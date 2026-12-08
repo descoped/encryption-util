@@ -10,7 +10,7 @@
 Authenticated encryption for Java with **AES-GCM** (128- or 256-bit keys, 128-bit tag), and password-based key
 derivation with **PBKDF2-HMAC-SHA256**. It runs on the JDK's own cryptography: no runtime dependencies.
 
-- Java 17 or newer; a named JPMS module, `io.descoped.encryption.util`, that also works on the class path.
+- Java 25 or newer; a named JPMS module, `io.descoped.encryption.util`, that also works on the class path.
 - Every encryption uses a fresh random 96-bit nonce. Each ciphertext records its format and nonce.
 - Optional associated data binds a ciphertext to its context, such as a record id or a tenant.
 - Decryption verifies the whole ciphertext before returning anything. A wrong key, wrong associated data or a changed
@@ -174,7 +174,7 @@ Never give it the id `descoped-snapshots`: in CI that server holds the publishin
 
 ## Building
 
-Build with JDK 17 or newer. `./mvnw` (the Maven Wrapper) downloads the pinned Maven, 3.10.2, and checks its SHA-256;
+Build with JDK 25 or newer. `./mvnw` (the Maven Wrapper) downloads the pinned Maven, 3.10.2, and checks its SHA-256;
 a Maven of your own works too if it is 3.9.0 or newer (not Maven 4 yet).
 
 Builds are reproducible from 3.0.1 on: the jars from a release tag are byte for byte the ones on Maven Central. Build
