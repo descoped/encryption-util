@@ -23,7 +23,9 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 /** {@code decryptInto} and {@code plaintextLength}: plaintext that is not secret, into the caller's memory. */
 class DecryptIntoTest {
 
-    private static final int OVERHEAD = 29; // format byte, nonce (12) and tag (16)
+    private static final byte[] ID = EncryptionClientTest.ID;
+    /** Format byte, key id length, the key id, nonce (24) and tag (16). */
+    private static final int OVERHEAD = 2 + ID.length + 24 + 16;
     private static final byte[] PAYLOAD = "{\"document\" : \"collected data\"}".getBytes(StandardCharsets.UTF_8);
     private static final byte[] CONTEXT = "record-42".getBytes(StandardCharsets.UTF_8);
 
@@ -47,7 +49,7 @@ class DecryptIntoTest {
             for (int length : new int[]{0, 1, 15, 16, 17, 1000, 65_537}) {
                 byte[] plaintext = new byte[length];
                 Arrays.fill(plaintext, (byte) length);
-                byte[] ciphertext = client.encrypt(key, MemorySegment.ofArray(plaintext), CONTEXT);
+                byte[] ciphertext = client.encrypt(key, ID, MemorySegment.ofArray(plaintext), CONTEXT);
 
                 assertEquals(length, EncryptionClient.plaintextLength(ciphertext));
                 byte[] out = new byte[EncryptionClient.plaintextLength(ciphertext)];
@@ -61,7 +63,7 @@ class DecryptIntoTest {
     void intoANativeSegment() {
         try (Secret key = client.generateKey();
              Arena arena = Arena.ofConfined()) {
-            byte[] ciphertext = client.encrypt(key, MemorySegment.ofArray(PAYLOAD));
+            byte[] ciphertext = client.encrypt(key, ID, MemorySegment.ofArray(PAYLOAD));
             MemorySegment out = arena.allocate(EncryptionClient.plaintextLength(ciphertext));
 
             assertEquals(PAYLOAD.length, client.decryptInto(key, ciphertext, out));
@@ -73,7 +75,7 @@ class DecryptIntoTest {
     void theSamePlaintextAsDecrypt() {
         try (Secret key = client.generateKey();
              Secret plaintext = memory.fromBytes(PAYLOAD.clone())) {
-            byte[] ciphertext = client.encrypt(key, plaintext, CONTEXT);
+            byte[] ciphertext = client.encrypt(key, ID, plaintext, CONTEXT);
             byte[] out = new byte[PAYLOAD.length];
             client.decryptInto(key, ciphertext, CONTEXT, MemorySegment.ofArray(out));
             try (Secret decrypted = client.decrypt(key, ciphertext, CONTEXT)) {
@@ -85,7 +87,7 @@ class DecryptIntoTest {
     @Test
     void onlyThePlaintextsBytesOfALargerSegmentAreWritten() {
         try (Secret key = client.generateKey()) {
-            byte[] ciphertext = client.encrypt(key, MemorySegment.ofArray(PAYLOAD));
+            byte[] ciphertext = client.encrypt(key, ID, MemorySegment.ofArray(PAYLOAD));
             byte[] out = new byte[PAYLOAD.length + 10];
             Arrays.fill(out, (byte) 0x55);
 
@@ -100,7 +102,7 @@ class DecryptIntoTest {
     @Test
     void aChangedByteLeavesNothingInTheDestination() {
         try (Secret key = client.generateKey()) {
-            byte[] ciphertext = client.encrypt(key, MemorySegment.ofArray(PAYLOAD), CONTEXT);
+            byte[] ciphertext = client.encrypt(key, ID, MemorySegment.ofArray(PAYLOAD), CONTEXT);
             for (int i = 0; i < ciphertext.length; i++) {
                 byte[] changed = ciphertext.clone();
                 changed[i] ^= 0x01;
@@ -114,7 +116,7 @@ class DecryptIntoTest {
     void aWrongKeyOrAssociatedDataLeavesNothingInTheDestination() {
         try (Secret key = client.generateKey();
              Secret other = client.generateKey()) {
-            byte[] ciphertext = client.encrypt(key, MemorySegment.ofArray(PAYLOAD), CONTEXT);
+            byte[] ciphertext = client.encrypt(key, ID, MemorySegment.ofArray(PAYLOAD), CONTEXT);
 
             assertNothingLeft(out -> client.decryptInto(other, ciphertext, CONTEXT, out), "wrong key");
             assertNothingLeft(out -> client.decryptInto(key, ciphertext,
@@ -126,9 +128,9 @@ class DecryptIntoTest {
     @Test
     void aShortOrForeignCiphertextIsRefusedBeforeAnythingIsWritten() {
         try (Secret key = client.generateKey()) {
-            byte[] ciphertext = client.encrypt(key, MemorySegment.ofArray(PAYLOAD));
+            byte[] ciphertext = client.encrypt(key, ID, MemorySegment.ofArray(PAYLOAD));
             byte[] foreign = ciphertext.clone();
-            foreign[0] = 1;
+            foreign[0] = 2;
             for (byte[] bad : new byte[][]{new byte[0], Arrays.copyOf(ciphertext, OVERHEAD - 1), foreign}) {
                 assertThrows(DecryptionException.class, () -> EncryptionClient.plaintextLength(bad));
                 byte[] out = new byte[PAYLOAD.length];
@@ -140,7 +142,7 @@ class DecryptIntoTest {
             }
             DecryptionException e = assertThrows(DecryptionException.class,
                     () -> EncryptionClient.plaintextLength(foreign));
-            assertEquals("Unsupported ciphertext format: 1", e.getMessage());
+            assertEquals("Unsupported ciphertext format: 2", e.getMessage());
             assertEquals(0, EncryptionClient.plaintextLength(Arrays.copyOf(ciphertext, OVERHEAD)));
         }
     }
@@ -149,7 +151,7 @@ class DecryptIntoTest {
     void aDestinationThatIsTooSmallReadOnlyOrOverlappingIsRefused() {
         try (Secret key = client.generateKey();
              Secret key128 = memory.fromBytes(new byte[16])) {
-            byte[] ciphertext = client.encrypt(key, MemorySegment.ofArray(PAYLOAD));
+            byte[] ciphertext = client.encrypt(key, ID, MemorySegment.ofArray(PAYLOAD));
             byte[] small = new byte[PAYLOAD.length - 1];
 
             assertThrows(IllegalArgumentException.class,

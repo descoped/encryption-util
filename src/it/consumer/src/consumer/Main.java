@@ -7,6 +7,7 @@ import io.descoped.safe.SecretMemory;
 
 import java.lang.foreign.MemorySegment;
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
 import java.util.Map;
 
 /**
@@ -25,13 +26,17 @@ public final class Main {
              Secret password = memory.fromChars("password".toCharArray())) {
             EncryptionClient client = new EncryptionClient(memory);
 
-            try (Secret random = client.generateKey();
-                 Secret decrypted = client.decrypt(random, client.encrypt(random, plaintext, context), context)) {
-                check(decrypted.contentEquals(plaintext), "random key round trip");
+            byte[] keyId = "k1".getBytes(StandardCharsets.UTF_8);
+            try (Secret random = client.generateKey()) {
+                byte[] ciphertext = client.encrypt(random, keyId, plaintext, context);
+                check(Arrays.equals(keyId, EncryptionClient.keyId(ciphertext)), "key id in the ciphertext");
+                try (Secret decrypted = client.decrypt(random, ciphertext, context)) {
+                    check(decrypted.contentEquals(plaintext), "random key round trip");
+                }
             }
 
             try (Secret derived = client.deriveKeyWithPbkdf2(password, client.generateSalt())) {
-                byte[] ciphertext = client.encrypt(derived, MemorySegment.ofArray(new byte[]{1, 2, 3}));
+                byte[] ciphertext = client.encrypt(derived, new byte[0], MemorySegment.ofArray(new byte[]{1, 2, 3}));
                 try (Secret decrypted = client.decrypt(derived, ciphertext)) {
                     check(decrypted.length() == 3, "derived key round trip");
                 }

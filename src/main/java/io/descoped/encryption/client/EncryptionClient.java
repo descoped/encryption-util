@@ -3,52 +3,58 @@ package io.descoped.encryption.client;
 import io.descoped.safe.SafeBuffersException;
 import io.descoped.safe.Secret;
 import io.descoped.safe.SecretMemory;
-import io.descoped.safe.crypto.Aes256Gcm;
 import io.descoped.safe.crypto.Argon2id;
 import io.descoped.safe.crypto.AuthenticationException;
 import io.descoped.safe.crypto.Pbkdf2;
 import io.descoped.safe.crypto.RandomBytes;
+import io.descoped.safe.crypto.XAes256Gcm;
 
 import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
-import java.lang.foreign.ValueLayout;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
 
 /**
- * Authenticated encryption with AES-256-GCM, and key derivation from a password with Argon2id or PBKDF2-HMAC-SHA256,
+ * Authenticated encryption with XAES-256-GCM, and key derivation from a password with Argon2id or PBKDF2-HMAC-SHA256,
  * with every key, password and plaintext kept off the Java heap.
  *
  * <p>Keys, passwords and decrypted plaintexts are {@link Secret}s in guarded native memory (safe-buffers), and the
  * cryptography runs in OpenSSL on that memory in place: no key or plaintext is ever copied into a Java array. Only the
- * ciphertext, the salt and the associated data, which are not secret, are Java arrays.
+ * ciphertext, the key id, the salt and the associated data, which are not secret, are Java arrays.
  *
  * <p>Plaintext that is not secret, such as documents encrypted at rest, may be given as a heap segment to
- * {@link #encrypt(Secret, MemorySegment, byte[])}, and decrypted into one, or any segment of the caller's, with
- * {@link #decryptInto(Secret, byte[], byte[], MemorySegment)}, which uses no guarded memory.
+ * {@link #encrypt(Secret, byte[], MemorySegment, byte[])}, and decrypted into one, or any segment of the caller's,
+ * with {@link #decryptInto(Secret, byte[], byte[], MemorySegment)}, which uses no guarded memory.
  *
- * <p>Every call to {@link #encrypt(Secret, MemorySegment, byte[])} uses a fresh random 96-bit nonce, made by OpenSSL's
- * generator and never by the caller, and produces a self-describing ciphertext in format 2:
+ * <p>Every call to {@link #encrypt(Secret, byte[], MemorySegment, byte[])} uses a fresh random 192-bit nonce, made by
+ * OpenSSL's generator and never by the caller, and produces a self-describing ciphertext in format 3:
  *
  * <pre>
- * +---------+------------------+----------------------+-------------------+
- * | 0x02    | nonce (12 bytes) | encrypted data       | GCM tag (16 bytes)|
- * +---------+------------------+----------------------+-------------------+
+ * +------+------------+------------------+------------------+----------------+--------------------+
+ * | 0x03 | k (1 byte) | key id (k bytes) | nonce (24 bytes) | encrypted data | GCM tag (16 bytes) |
+ * +------+------------+------------------+------------------+----------------+--------------------+
  * </pre>
  *
- * <p>The 13-byte header (format byte and nonce) is authenticated together with the caller's optional associated
- * data, so the format byte cannot be changed without decryption failing. Any other format byte is refused.
+ * <p>XAES-256-GCM (C2SP) derives a key for each message from the key and half of the nonce, and encrypts with
+ * AES-256-GCM under it, so one key can safely encrypt about 2<sup>80</sup> messages with random nonces, where
+ * AES-256-GCM's 96-bit nonces allow 2<sup>32</sup>.
+ *
+ * <p>The key id, at most {@value #MAX_KEY_ID_LENGTH} bytes and possibly empty, names the key for a reader that holds
+ * several, so keys can be rotated: {@link #keyId(byte[])} reads it, and the caller picks the key. It is not secret.
+ * The header (format byte, key id length, key id and nonce) is authenticated together with the caller's optional
+ * associated data, so none of it can be changed without decryption failing. Any other format byte is refused.
  *
  * <p>Instances are immutable and thread-safe. The keys and plaintexts this client returns are allocated in the
  * {@link SecretMemory} given to the constructor; close each when it is no longer needed.
- *
- * <p>With random nonces, a single key should encrypt no more than 2<sup>32</sup> messages (NIST SP 800-38D, section
- * 8.3). Rotate the key long before that.
  */
 public final class EncryptionClient {
 
     /** The length of a key, in bytes: AES-256. */
-    public static final int KEY_LENGTH = Aes256Gcm.KEY_LENGTH;
+    public static final int KEY_LENGTH = XAes256Gcm.KEY_LENGTH;
+
+    /** The longest key id, in bytes. */
+    public static final int MAX_KEY_ID_LENGTH = 64;
 
     /**
      * Shortest accepted salt, in bytes (128 bits, NIST SP 800-132). {@link #generateSalt()} returns salts of this
@@ -68,13 +74,14 @@ public final class EncryptionClient {
      */
     public static final int PBKDF2_ITERATIONS = 600_000;
 
-    static final byte FORMAT_2 = 2;
-    static final int NONCE_LENGTH = Aes256Gcm.NONCE_LENGTH;
-    static final int TAG_LENGTH = Aes256Gcm.TAG_LENGTH;
-    static final int HEADER_LENGTH = 1 + NONCE_LENGTH;
+    static final byte FORMAT_3 = 3;
+    static final int NONCE_LENGTH = XAes256Gcm.NONCE_LENGTH;
+    static final int TAG_LENGTH = XAes256Gcm.TAG_LENGTH;
+    /** Format byte and key id length; then the key id, then the nonce. */
+    private static final int FIXED_HEADER_LENGTH = 2;
 
-    /** The longest plaintext whose ciphertext still fits in a Java array (which may be a few bytes short of 2 GiB). */
-    private static final long MAX_PLAINTEXT_LENGTH = Integer.MAX_VALUE - 8L - HEADER_LENGTH - TAG_LENGTH;
+    /** The longest ciphertext a Java array holds (which may be a few bytes short of 2 GiB). */
+    private static final long MAX_CIPHERTEXT_LENGTH = Integer.MAX_VALUE - 8L;
 
     private static final byte[] NO_DATA = new byte[0];
 
@@ -182,46 +189,55 @@ public final class EncryptionClient {
     }
 
     /**
-     * Encrypts and authenticates a secret. Same as {@link #encrypt(Secret, Secret, byte[])} without associated data.
+     * Encrypts and authenticates a secret. Same as {@link #encrypt(Secret, byte[], Secret, byte[])} without associated
+     * data.
      *
      * @param key       a {@value #KEY_LENGTH}-byte key
+     * @param keyId     the key's id, stored in the ciphertext; at most {@value #MAX_KEY_ID_LENGTH} bytes, may be empty
      * @param plaintext the secret to encrypt; may be empty
-     * @return the ciphertext in format 2, {@code plaintext.length() + 29} bytes
-     * @throws IllegalArgumentException if the key is not {@value #KEY_LENGTH} bytes, or the plaintext is too large
+     * @return the ciphertext in format 3, {@code plaintext.length() + keyId.length + 42} bytes
+     * @throws IllegalArgumentException if the key is not {@value #KEY_LENGTH} bytes, the key id is too long, or the
+     *                                  plaintext is too large
      * @throws EncryptionException      if OpenSSL cannot encrypt
      */
-    public byte[] encrypt(Secret key, Secret plaintext) {
-        return encrypt(key, plaintext, NO_DATA);
+    public byte[] encrypt(Secret key, byte[] keyId, Secret plaintext) {
+        return encrypt(key, keyId, plaintext, NO_DATA);
     }
 
     /**
      * Encrypts and authenticates a secret, and binds it to associated data, as
-     * {@link #encrypt(Secret, MemorySegment, byte[])} does. The plaintext is read where it is, in guarded memory.
+     * {@link #encrypt(Secret, byte[], MemorySegment, byte[])} does. The plaintext is read where it is, in guarded
+     * memory.
      *
      * @param key            a {@value #KEY_LENGTH}-byte key
+     * @param keyId          the key's id, stored in the ciphertext; at most {@value #MAX_KEY_ID_LENGTH} bytes, may be
+     *                       empty
      * @param plaintext      the secret to encrypt; may be empty
      * @param associatedData data to authenticate but not encrypt; may be empty
-     * @return the ciphertext in format 2, {@code plaintext.length() + 29} bytes
-     * @throws IllegalArgumentException if the key is not {@value #KEY_LENGTH} bytes, or the plaintext is too large
+     * @return the ciphertext in format 3, {@code plaintext.length() + keyId.length + 42} bytes
+     * @throws IllegalArgumentException if the key is not {@value #KEY_LENGTH} bytes, the key id is too long, or the
+     *                                  plaintext is too large
      * @throws EncryptionException      if OpenSSL cannot encrypt
      */
-    public byte[] encrypt(Secret key, Secret plaintext, byte[] associatedData) {
+    public byte[] encrypt(Secret key, byte[] keyId, Secret plaintext, byte[] associatedData) {
         Objects.requireNonNull(plaintext, "plaintext");
-        return plaintext.withSegment(segment -> encrypt(key, segment, associatedData));
+        return plaintext.withSegment(segment -> encrypt(key, keyId, segment, associatedData));
     }
 
     /**
-     * Encrypts and authenticates data. Same as {@link #encrypt(Secret, MemorySegment, byte[])} without associated
-     * data.
+     * Encrypts and authenticates data. Same as {@link #encrypt(Secret, byte[], MemorySegment, byte[])} without
+     * associated data.
      *
      * @param key       a {@value #KEY_LENGTH}-byte key
+     * @param keyId     the key's id, stored in the ciphertext; at most {@value #MAX_KEY_ID_LENGTH} bytes, may be empty
      * @param plaintext the data to encrypt, native or heap memory; may be empty
-     * @return the ciphertext in format 2, {@code plaintext.byteSize() + 29} bytes
-     * @throws IllegalArgumentException if the key is not {@value #KEY_LENGTH} bytes, or the plaintext is too large
+     * @return the ciphertext in format 3, {@code plaintext.byteSize() + keyId.length + 42} bytes
+     * @throws IllegalArgumentException if the key is not {@value #KEY_LENGTH} bytes, the key id is too long, or the
+     *                                  plaintext is too large
      * @throws EncryptionException      if OpenSSL cannot encrypt
      */
-    public byte[] encrypt(Secret key, MemorySegment plaintext) {
-        return encrypt(key, plaintext, NO_DATA);
+    public byte[] encrypt(Secret key, byte[] keyId, MemorySegment plaintext) {
+        return encrypt(key, keyId, plaintext, NO_DATA);
     }
 
     /**
@@ -230,33 +246,48 @@ public final class EncryptionClient {
      * context the ciphertext belongs to, such as a record id or a tenant, so a ciphertext cannot be moved to another
      * record unnoticed.
      *
+     * <p>The key id is stored in the ciphertext's header, authenticated, so a reader holding several keys can tell
+     * which one to use ({@link #keyId(byte[])}). It names the key; it is not secret and never key material.
+     *
      * <p>The plaintext may be native memory (a secret's segment) or a heap segment
      * ({@code MemorySegment.ofArray(bytes)}) for data that is not secret; it is read where it is, never copied.
      *
      * @param key            a {@value #KEY_LENGTH}-byte key
+     * @param keyId          the key's id, stored in the ciphertext; at most {@value #MAX_KEY_ID_LENGTH} bytes, may be
+     *                       empty
      * @param plaintext      the data to encrypt, native or heap memory; may be empty
      * @param associatedData data to authenticate but not encrypt; may be empty
-     * @return the ciphertext in format 2, {@code plaintext.byteSize() + 29} bytes
-     * @throws IllegalArgumentException if the key is not {@value #KEY_LENGTH} bytes, or the plaintext is too large
+     * @return the ciphertext in format 3, {@code plaintext.byteSize() + keyId.length + 42} bytes
+     * @throws IllegalArgumentException if the key is not {@value #KEY_LENGTH} bytes, the key id is too long, or the
+     *                                  plaintext is too large
      * @throws EncryptionException      if OpenSSL cannot encrypt
      */
-    public byte[] encrypt(Secret key, MemorySegment plaintext, byte[] associatedData) {
+    public byte[] encrypt(Secret key, byte[] keyId, MemorySegment plaintext, byte[] associatedData) {
         checkKey(key);
+        Objects.requireNonNull(keyId, "keyId");
         Objects.requireNonNull(plaintext, "plaintext");
         Objects.requireNonNull(associatedData, "associatedData");
-        if (plaintext.byteSize() > MAX_PLAINTEXT_LENGTH) {
-            throw new IllegalArgumentException("Plaintext is too large for one ciphertext: " + plaintext.byteSize()
-                    + " bytes, at most " + MAX_PLAINTEXT_LENGTH);
+        if (keyId.length > MAX_KEY_ID_LENGTH) {
+            throw new IllegalArgumentException("A key id is at most " + MAX_KEY_ID_LENGTH + " bytes, was "
+                    + keyId.length);
         }
-        byte[] out = new byte[HEADER_LENGTH + (int) plaintext.byteSize() + TAG_LENGTH];
+        int headerLength = FIXED_HEADER_LENGTH + keyId.length + NONCE_LENGTH;
+        long maxPlaintextLength = MAX_CIPHERTEXT_LENGTH - headerLength - TAG_LENGTH;
+        if (plaintext.byteSize() > maxPlaintextLength) {
+            throw new IllegalArgumentException("Plaintext is too large for one ciphertext: " + plaintext.byteSize()
+                    + " bytes, at most " + maxPlaintextLength);
+        }
+        byte[] out = new byte[headerLength + (int) plaintext.byteSize() + TAG_LENGTH];
         MemorySegment ciphertext = MemorySegment.ofArray(out);
-        ciphertext.set(ValueLayout.JAVA_BYTE, 0, FORMAT_2);
+        out[0] = FORMAT_3;
+        out[1] = (byte) keyId.length;
+        System.arraycopy(keyId, 0, out, FIXED_HEADER_LENGTH, keyId.length);
         try {
-            Aes256Gcm.Nonce nonce = Aes256Gcm.nonce();
-            nonce.copyTo(ciphertext.asSlice(1, NONCE_LENGTH));
-            List<MemorySegment> aad = associatedData(ciphertext, associatedData);
+            XAes256Gcm.Nonce nonce = XAes256Gcm.nonce();
+            nonce.copyTo(ciphertext.asSlice(headerLength - NONCE_LENGTH, NONCE_LENGTH));
+            List<MemorySegment> aad = associatedData(ciphertext, headerLength, associatedData);
             key.withSegment(k -> {
-                Aes256Gcm.encrypt(k, nonce, aad, plaintext, ciphertext.asSlice(HEADER_LENGTH));
+                XAes256Gcm.encrypt(k, nonce, aad, plaintext, ciphertext.asSlice(headerLength));
                 return null;
             });
             return out;
@@ -266,11 +297,11 @@ public final class EncryptionClient {
     }
 
     /**
-     * Verifies and decrypts a ciphertext made by {@link #encrypt(Secret, MemorySegment)}. Same as
+     * Verifies and decrypts a ciphertext made by {@link #encrypt(Secret, byte[], MemorySegment)}. Same as
      * {@link #decrypt(Secret, byte[], byte[])} without associated data.
      *
      * @param key        the key the data was encrypted with
-     * @param ciphertext a ciphertext in format 2
+     * @param ciphertext a ciphertext in format 3
      * @return the plaintext, in guarded memory, to close when it is no longer needed
      * @throws IllegalArgumentException if the key is not {@value #KEY_LENGTH} bytes
      * @throws DecryptionException      if the ciphertext is malformed, in another format, was encrypted with another
@@ -283,12 +314,12 @@ public final class EncryptionClient {
     }
 
     /**
-     * Verifies and decrypts a ciphertext made by {@link #encrypt(Secret, MemorySegment, byte[])}. The
+     * Verifies and decrypts a ciphertext made by {@link #encrypt(Secret, byte[], MemorySegment, byte[])}. The
      * plaintext is written into guarded memory, and nothing of it is returned or left anywhere unless the whole
      * ciphertext and the associated data are authentic.
      *
      * @param key            the key the data was encrypted with
-     * @param ciphertext     a ciphertext in format 2
+     * @param ciphertext     a ciphertext in format 3
      * @param associatedData the associated data given to encrypt; may be empty
      * @return the plaintext, in guarded memory, to close when it is no longer needed
      * @throws IllegalArgumentException if the key is not {@value #KEY_LENGTH} bytes
@@ -300,22 +331,23 @@ public final class EncryptionClient {
     public Secret decrypt(Secret key, byte[] ciphertext, byte[] associatedData) {
         checkKey(key);
         Objects.requireNonNull(associatedData, "associatedData");
-        plaintextLength(ciphertext);
+        int headerLength = headerLength(ciphertext);
         MemorySegment segment = MemorySegment.ofArray(ciphertext);
         try {
-            return Aes256Gcm.decrypt(memory, key, segment.asSlice(1, NONCE_LENGTH),
-                    associatedData(segment, associatedData), segment.asSlice(HEADER_LENGTH));
+            return XAes256Gcm.decrypt(memory, key, segment.asSlice(headerLength - NONCE_LENGTH, NONCE_LENGTH),
+                    associatedData(segment, headerLength, associatedData), segment.asSlice(headerLength));
         } catch (AuthenticationException e) {
             throw authenticationFailed(e);
         }
     }
 
     /**
-     * Verifies and decrypts a ciphertext made by {@link #encrypt(Secret, MemorySegment)} into the caller's memory.
+     * Verifies and decrypts a ciphertext made by {@link #encrypt(Secret, byte[], MemorySegment)} into the caller's
+     * memory.
      * Same as {@link #decryptInto(Secret, byte[], byte[], MemorySegment)} without associated data.
      *
      * @param key        the key the data was encrypted with
-     * @param ciphertext a ciphertext in format 2
+     * @param ciphertext a ciphertext in format 3
      * @param plaintext  where the plaintext goes, heap or native, at least {@link #plaintextLength(byte[])} bytes
      * @return the number of bytes written, {@link #plaintextLength(byte[])}
      * @throws IllegalArgumentException if the key is not {@value #KEY_LENGTH} bytes, or {@code plaintext} is too
@@ -329,8 +361,8 @@ public final class EncryptionClient {
     }
 
     /**
-     * Verifies and decrypts a ciphertext made by {@link #encrypt(Secret, MemorySegment, byte[])} into the caller's
-     * memory, for plaintext that is not secret, such as documents or records encrypted at rest. Unlike
+     * Verifies and decrypts a ciphertext made by {@link #encrypt(Secret, byte[], MemorySegment, byte[])} into the
+     * caller's memory, for plaintext that is not secret, such as documents or records encrypted at rest. Unlike
      * {@link #decrypt(Secret, byte[], byte[])} it uses no guarded memory, so the plaintext's size is not bounded by the
      * locked-memory limit; the key is still read in place, in guarded memory. A heap segment
      * ({@code MemorySegment.ofArray(bytes)}) puts the plaintext on the Java heap: the caller's choice, for data that is
@@ -345,7 +377,7 @@ public final class EncryptionClient {
      * the call returns may hold data that is not yet authentic, so let no other thread read it during the call.
      *
      * @param key            the key the data was encrypted with
-     * @param ciphertext     a ciphertext in format 2
+     * @param ciphertext     a ciphertext in format 3
      * @param associatedData the associated data given to encrypt; may be empty
      * @param plaintext      where the plaintext goes, heap or native, at least {@link #plaintextLength(byte[])} bytes
      * @return the number of bytes written, {@link #plaintextLength(byte[])}
@@ -359,7 +391,8 @@ public final class EncryptionClient {
         checkKey(key);
         Objects.requireNonNull(associatedData, "associatedData");
         Objects.requireNonNull(plaintext, "plaintext");
-        int length = plaintextLength(ciphertext);
+        int headerLength = headerLength(ciphertext);
+        int length = ciphertext.length - headerLength - TAG_LENGTH;
         if (plaintext.isReadOnly()) {
             throw new IllegalArgumentException("The plaintext's segment is read-only");
         }
@@ -375,10 +408,10 @@ public final class EncryptionClient {
                 || MemorySegment.ofArray(associatedData).asOverlappingSlice(out).isPresent()) {
             throw new IllegalArgumentException("The plaintext's segment overlaps the ciphertext or the associated data");
         }
-        List<MemorySegment> aad = associatedData(segment, associatedData);
+        List<MemorySegment> aad = associatedData(segment, headerLength, associatedData);
         try {
             if (out.isNative()) {
-                decryptBody(key, segment, aad, out);
+                decryptBody(key, segment, headerLength, aad, out);
             } else {
                 // OpenSSL writes a heap array chunk by chunk before the tag is checked, and the garbage collector may
                 // move the array in between, leaving copies a wipe cannot reach. So the plaintext is decrypted into
@@ -387,7 +420,7 @@ public final class EncryptionClient {
                 try (Arena arena = Arena.ofConfined()) {
                     MemorySegment buffer = arena.allocate(length);
                     try {
-                        decryptBody(key, segment, aad, buffer);
+                        decryptBody(key, segment, headerLength, aad, buffer);
                         MemorySegment.copy(buffer, 0, out, 0, length);
                     } finally {
                         buffer.fill((byte) 0);
@@ -400,42 +433,74 @@ public final class EncryptionClient {
         }
     }
 
-    /** Decrypts format 2's body into {@code out}, native memory; safe-buffers zeroes it unless the tag verifies. */
-    private static void decryptBody(Secret key, MemorySegment ciphertext, List<MemorySegment> aad, MemorySegment out) {
+    /** Decrypts format 3's body into {@code out}, native memory; safe-buffers zeroes it unless the tag verifies. */
+    private static void decryptBody(Secret key, MemorySegment ciphertext, int headerLength, List<MemorySegment> aad,
+                                    MemorySegment out) {
         key.withSegment(k -> {
-            Aes256Gcm.decrypt(k, ciphertext.asSlice(1, NONCE_LENGTH), aad, ciphertext.asSlice(HEADER_LENGTH), out);
+            XAes256Gcm.decrypt(k, ciphertext.asSlice(headerLength - NONCE_LENGTH, NONCE_LENGTH), aad,
+                    ciphertext.asSlice(headerLength), out);
             return null;
         });
     }
 
     /**
      * The length of the plaintext in a ciphertext, for sizing the destination of
-     * {@link #decryptInto(Secret, byte[], byte[], MemorySegment)}: the ciphertext's length less 29 bytes. It checks
-     * the length and the format byte only; whether the ciphertext is authentic is known only when it is decrypted.
+     * {@link #decryptInto(Secret, byte[], byte[], MemorySegment)}: the ciphertext's length less its header and tag
+     * ({@code keyId.length + 42} bytes). It checks the header's form only; whether the ciphertext is authentic is known
+     * only when it is decrypted.
      *
-     * @param ciphertext a ciphertext in format 2
+     * @param ciphertext a ciphertext in format 3
      * @return the plaintext's length in bytes
-     * @throws DecryptionException if the ciphertext is too short or in another format
+     * @throws DecryptionException if the ciphertext is too short, in another format, or its key id is too long
      */
     public static int plaintextLength(byte[] ciphertext) {
+        int headerLength = headerLength(ciphertext);
+        return ciphertext.length - headerLength - TAG_LENGTH;
+    }
+
+    /**
+     * The key id in a ciphertext's header, to choose the key to decrypt it with. It is authenticated only when the
+     * ciphertext is decrypted: a changed id leads to another key, or none, and then decryption fails. A reader with no
+     * key for the id must not decrypt.
+     *
+     * @param ciphertext a ciphertext in format 3
+     * @return a copy of the key id, possibly empty
+     * @throws DecryptionException if the ciphertext is too short, in another format, or its key id is too long
+     */
+    public static byte[] keyId(byte[] ciphertext) {
+        int headerLength = headerLength(ciphertext);
+        return Arrays.copyOfRange(ciphertext, FIXED_HEADER_LENGTH, headerLength - NONCE_LENGTH);
+    }
+
+    /** Checks format 3's header and returns its length: format byte, key id length, key id and nonce. */
+    private static int headerLength(byte[] ciphertext) {
         Objects.requireNonNull(ciphertext, "ciphertext");
-        if (ciphertext.length < HEADER_LENGTH + TAG_LENGTH) {
+        if (ciphertext.length < FIXED_HEADER_LENGTH) {
             throw new DecryptionException("Ciphertext is too short: " + ciphertext.length + " bytes");
         }
         byte format = ciphertext[0];
-        if (format != FORMAT_2) {
+        if (format != FORMAT_3) {
             throw new DecryptionException("Unsupported ciphertext format: " + format);
         }
-        return ciphertext.length - HEADER_LENGTH - TAG_LENGTH;
+        int keyIdLength = Byte.toUnsignedInt(ciphertext[1]);
+        if (keyIdLength > MAX_KEY_ID_LENGTH) {
+            throw new DecryptionException("Key id is longer than " + MAX_KEY_ID_LENGTH + " bytes: " + keyIdLength);
+        }
+        int headerLength = FIXED_HEADER_LENGTH + keyIdLength + NONCE_LENGTH;
+        if (ciphertext.length < headerLength + TAG_LENGTH) {
+            throw new DecryptionException("Ciphertext is too short: " + ciphertext.length + " bytes");
+        }
+        return headerLength;
     }
 
     private static DecryptionException authenticationFailed(AuthenticationException e) {
         return new DecryptionException("Authentication failed: wrong key or associated data, or the ciphertext was changed", e);
     }
 
-    /** The associated data of format 2: the 13-byte header first, then the caller's, if any. */
-    private static List<MemorySegment> associatedData(MemorySegment ciphertext, byte[] associatedData) {
-        MemorySegment header = ciphertext.asSlice(0, HEADER_LENGTH);
+    /** The associated data of format 3: the header first, then the caller's, if any. */
+    private static List<MemorySegment> associatedData(MemorySegment ciphertext, int headerLength,
+                                                      byte[] associatedData) {
+        MemorySegment header = ciphertext.asSlice(0, headerLength);
         return associatedData.length == 0 ? List.of(header) : List.of(header, MemorySegment.ofArray(associatedData));
     }
 

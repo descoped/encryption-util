@@ -7,18 +7,19 @@
 [![Quality Gate Status](https://sonarcloud.io/api/project_badges/measure?project=descoped_encryption-util&metric=alert_status)](https://sonarcloud.io/summary/new_code?id=descoped_encryption-util)
 [![Coverage](https://sonarcloud.io/api/project_badges/measure?project=descoped_encryption-util&metric=coverage)](https://sonarcloud.io/summary/new_code?id=descoped_encryption-util)
 
-Authenticated encryption for Java with **AES-256-GCM** (128-bit tag), and key derivation from a password with
-**Argon2id** (or PBKDF2-HMAC-SHA256 where FIPS 140 requires it), with **every key, password and plaintext kept off
-the Java heap**. Keys and plaintexts live in guarded native memory from
-[safe-buffers](https://github.com/descoped/safe-buffers-project), locked, out of core dumps and wiped when closed, and the
-cryptography runs in OpenSSL 3 on that memory in place, through Java's Foreign Function & Memory API. No key or
+Authenticated encryption for Java with **XAES-256-GCM** (AES-256-GCM with a 192-bit nonce, 128-bit tag), and key
+derivation from a password with **Argon2id** (or PBKDF2-HMAC-SHA256 where FIPS 140 requires it), with **every key,
+password and plaintext kept off the Java heap**. Keys and plaintexts live in guarded native memory from
+[safe-buffers](https://github.com/descoped/safe-buffers-project), locked, out of core dumps and wiped when closed, and
+the cryptography runs in OpenSSL 3 on that memory in place, through Java's Foreign Function & Memory API. No key or
 plaintext is ever copied into a Java array, so none ends up in a heap dump.
 
 - Java 25 or newer; Linux or macOS on x86_64 or aarch64, with OpenSSL 3 (3.2 or later for Argon2id).
 - A named JPMS module, `io.descoped.encryption.util`, that also works on the class path. Its one dependency is
   safe-buffers.
-- Every encryption uses a fresh random 96-bit nonce from OpenSSL's generator, never the caller's. Each ciphertext
-  records its format and nonce.
+- Every encryption uses a fresh random 192-bit nonce from OpenSSL's generator, never the caller's, so one key can
+  safely encrypt about 2<sup>80</sup> messages. Each ciphertext records its format, its key's id and its nonce.
+- A key id in each ciphertext lets you rotate keys: write with the newest, read with whichever key the id names.
 - Optional associated data binds a ciphertext to its context, such as a record id or a tenant.
 - Decryption returns no plaintext unless the whole ciphertext is authentic: a wrong key, wrong associated data or a
   changed byte fails with `DecryptionException`, and what was decrypted is wiped.
@@ -67,7 +68,7 @@ try (SecretMemory memory = SecretMemory.create(Map.of())) {
     EncryptionClient client = new EncryptionClient(memory);
 
     try (Secret key = client.generateKey()) {                   // 32 random bytes, straight into guarded memory
-        byte[] ciphertext = client.encrypt(key, plaintext);     // plaintext: a Secret, or a MemorySegment
+        byte[] ciphertext = client.encrypt(key, keyId, plaintext);  // plaintext: a Secret, or a MemorySegment
         try (Secret decrypted = client.decrypt(key, ciphertext)) {
             decrypted.withSegment(segment -> ...);              // read in place, never copied to the heap
         }
@@ -79,15 +80,32 @@ A key you already hold, for example from a KMS or a mounted secret file, goes in
 `memory.read(channel, 32)` (straight from the file or channel) or `memory.fromBytes(bytes)` (copies and wipes your
 array). It must be 32 bytes.
 
+`keyId` names the key, at most 64 bytes, for example `"orders-2026-12".getBytes(UTF_8)` or the secret's version in
+your secrets manager. It is stored in the ciphertext, authenticated, and it is not secret. Give an empty array if you
+only ever have one key.
+
+### Rotating keys
+
+Write with the newest key and its id; to read, look the key up by the ciphertext's id:
+
+```java
+byte[] id = EncryptionClient.keyId(ciphertext);             // the id it was written with
+Secret key = keys.get(...id...);                            // your keyring: never guess a key for an unknown id
+try (Secret decrypted = client.decrypt(key, ciphertext)) { ... }
+```
+
+encryption-util holds no keys; where they live and which one writes is your design. A reader that has no key for an
+id must refuse, without trying others. A changed id only leads to another key, or none, and decryption fails.
+
 ### Data that is not secret
 
 Plaintext that is not secret, such as documents or records you encrypt at rest, can be given as a heap segment:
-`client.encrypt(key, MemorySegment.ofArray(bytes))`. It is read where it is. `decryptInto` decrypts such a ciphertext
-into memory you give, a heap array or native memory, and uses no guarded memory, so a large plaintext is not bounded by
-the locked-memory limit. The key stays a `Secret`:
+`client.encrypt(key, keyId, MemorySegment.ofArray(bytes))`. It is read where it is. `decryptInto` decrypts such a
+ciphertext into memory you give, a heap array or native memory, and uses no guarded memory, so a large plaintext is not
+bounded by the locked-memory limit. The key stays a `Secret`:
 
 ```java
-byte[] document = new byte[EncryptionClient.plaintextLength(ciphertext)];   // the ciphertext's length less 29
+byte[] document = new byte[EncryptionClient.plaintextLength(ciphertext)];   // the ciphertext's length less its header and tag
 client.decryptInto(key, ciphertext, recordId, MemorySegment.ofArray(document));
 ```
 
@@ -123,7 +141,7 @@ the same bytes. Use it to stop a ciphertext from being copied to another record 
 
 ```java
 byte[] recordId = "customer/42".getBytes(StandardCharsets.UTF_8);
-byte[] ciphertext = client.encrypt(key, plaintext, recordId);
+byte[] ciphertext = client.encrypt(key, keyId, plaintext, recordId);
 Secret decrypted = client.decrypt(key, ciphertext, recordId);   // DecryptionException with any other record id
 ```
 
@@ -131,9 +149,9 @@ Secret decrypted = client.decrypt(key, ciphertext, recordId);   // DecryptionExc
 
 | Exception | When |
 |---|---|
-| `DecryptionException` | The ciphertext is malformed, too short or in an unknown format; or it was encrypted with another key or associated data; or it was changed (`decrypt`, `decryptInto`, `plaintextLength`). No plaintext is returned or left anywhere. |
+| `DecryptionException` | The ciphertext is malformed, too short, in an unknown format or with a key id over 64 bytes; or it was encrypted with another key or associated data; or it was changed (`decrypt`, `decryptInto`, `plaintextLength`, `keyId`). No plaintext is returned or left anywhere. |
 | `EncryptionException` | OpenSSL cannot encrypt. |
-| `IllegalArgumentException` | The key is not 32 bytes; the password is empty; the salt is shorter than 16 bytes; the PBKDF2 iteration count is below 600,000 or the Argon2id cost below OWASP's minimum; the plaintext is too large for one ciphertext (about 2 GiB); or `decryptInto`'s destination is too small, read-only, or overlaps the ciphertext or the associated data. |
+| `IllegalArgumentException` | The key is not 32 bytes; the key id is over 64 bytes; the password is empty; the salt is shorter than 16 bytes; the PBKDF2 iteration count is below 600,000 or the Argon2id cost below OWASP's minimum; the plaintext is too large for one ciphertext (about 2 GiB); or `decryptInto`'s destination is too small, read-only, or overlaps the ciphertext or the associated data. |
 | `SafeBuffersException` | OpenSSL 3 (or, for Argon2id, 3.2) is not found, or guarded memory cannot be set up or is exhausted (`SecretMemory.create`, and any call that makes a `Secret`: `generateKey`, `deriveKey`, `deriveKeyWithPbkdf2`, `decrypt`; also `generateSalt`). It says nothing about the ciphertext. |
 | `NullPointerException` | Any argument is `null`. |
 
@@ -141,20 +159,26 @@ Messages never contain keys, passwords or plaintext.
 
 ## Ciphertext format
 
-Format 2:
+Format 3:
 
 | Offset | Length | Content |
 |---|---|---|
-| 0 | 1 | Format: `0x02` |
-| 1 | 12 | Random nonce |
-| 13 | n | Encrypted data (same length as the plaintext) |
-| 13 + n | 16 | GCM authentication tag |
+| 0 | 1 | Format: `0x03` |
+| 1 | 1 | Key id length `k`, 0 to 64 |
+| 2 | k | Key id |
+| 2 + k | 24 | Random nonce |
+| 26 + k | n | Encrypted data (same length as the plaintext) |
+| 26 + k + n | 16 | GCM authentication tag |
 
-A ciphertext is the plaintext length plus 29 bytes. The GCM associated data is the 13-byte header followed by the
-caller's associated data, so changing the format byte fails authentication. Any other format byte is refused.
+A ciphertext is the plaintext length plus 42 bytes plus the key id. The cipher is
+[XAES-256-GCM](https://c2sp.org/XAES-256-GCM): a key for each message is derived from the key and the nonce's first
+12 bytes (NIST SP 800-108r1, AES-256-CMAC), and AES-256-GCM encrypts under it with the nonce's last 12 bytes. The GCM
+associated data is the header (everything before the encrypted data) followed by the caller's associated data, so
+changing the format byte, the key id or the nonce fails authentication. Any other format byte is refused.
 
-**Key usage limit:** with random nonces, encrypt no more than 2<sup>32</sup> messages with one key (NIST SP 800-38D).
-Rotate keys well before that.
+**Key usage limit:** with random 192-bit nonces, one key can encrypt about 2<sup>80</sup> messages before a repeated
+nonce becomes a risk (C2SP), where AES-256-GCM's 96-bit nonces allow 2<sup>32</sup> (NIST SP 800-38D). Rotate keys
+for other reasons, such as a key that may have leaked, with the key id.
 
 ## Upgrading from 3.x
 
@@ -166,16 +190,15 @@ Rotate keys well before that.
 | No dependencies, the JDK's JCE | safe-buffers; OpenSSL through the Foreign Function & Memory API |
 | `new EncryptionClient(Algorithm.AES128 / AES256)` | `new EncryptionClient(SecretMemory)`; AES-256 only, `Algorithm` is gone |
 | `SecretKey` keys; `importKey(byte[])` | `Secret` keys; `memory.fromBytes(bytes)` or `memory.read(channel, 32)` |
-| `encrypt(SecretKey, byte[] plaintext[, aad])` | `encrypt(Secret, Secret or MemorySegment plaintext[, aad])` |
+| `encrypt(SecretKey, byte[] plaintext[, aad])` | `encrypt(Secret, byte[] keyId, Secret or MemorySegment plaintext[, aad])` |
 | `decrypt(...)` returns `byte[]` | `decrypt(...)` returns a `Secret`; `decryptInto(..., MemorySegment)` writes data that is not secret into your array or memory |
 | `deriveKey(char[], salt)`: PBKDF2, 600,000 iterations | `deriveKey(Secret, salt)`: Argon2id; PBKDF2 is `deriveKeyWithPbkdf2(Secret, salt)` |
 | `LEGACY_PBKDF2_ITERATIONS` (65,536) accepted | At least 600,000 iterations |
-| Reads format 1 (2.x) and format 2 | Reads and writes format 2 only |
+| AES-256-GCM; reads format 1 (2.x) and format 2 | XAES-256-GCM with a key id; reads and writes format 3 only |
 
-What carries over: a format 2 ciphertext decrypts with the same 32-byte key, and `deriveKeyWithPbkdf2` gives the key
-3.x's `deriveKey` gave for the same password and salt. What doesn't: data in format 1, and data whose key was derived
-with 65,536 iterations or from a salt shorter than 16 bytes. Decrypt such data with 3.x (it reads format 1, and
-takes any key through `importKey`, however it was derived) and encrypt it again with 4.0.0 before switching.
+No ciphertext carries over: 4.0.0 reads format 3 only. Decrypt your data with 3.0.1 and encrypt it again with 4.0.0
+before switching. Keys do carry over: a 32-byte key works as it is, and `deriveKeyWithPbkdf2` gives the key 3.x's
+`deriveKey` gave for the same password and salt (600,000 iterations, a salt of 16 bytes or more).
 
 ## Snapshots
 

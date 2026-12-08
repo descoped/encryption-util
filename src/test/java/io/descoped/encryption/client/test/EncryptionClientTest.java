@@ -31,12 +31,16 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class EncryptionClientTest {
 
     // The ciphertext layout, written out here rather than read from the library, so a change to the format fails a
-    // test: format byte | nonce (12) | ciphertext | tag (16).
-    private static final byte FORMAT_2 = 2;
-    private static final int NONCE_LENGTH = 12;
+    // test: format byte | key id length | key id | nonce (24) | ciphertext | tag (16).
+    private static final byte FORMAT_3 = 3;
+    private static final int NONCE_LENGTH = 24;
     private static final int TAG_LENGTH = 16;
-    private static final int HEADER_LENGTH = 1 + NONCE_LENGTH;
     private static final int KEY_LENGTH = 32;
+    private static final int MAX_KEY_ID_LENGTH = 64;
+    /** The key id the tests encrypt with. */
+    static final byte[] ID = "test-key-1".getBytes(StandardCharsets.UTF_8);
+    private static final int HEADER_LENGTH = 2 + ID.length + NONCE_LENGTH;
+    private static final int OVERHEAD = HEADER_LENGTH + TAG_LENGTH;
 
     private static final byte[] PAYLOAD = "{\"data\" : \"somevalue\"}".getBytes(StandardCharsets.UTF_8);
     private static final byte[] CONTEXT = "record-42".getBytes(StandardCharsets.UTF_8);
@@ -61,7 +65,7 @@ class EncryptionClientTest {
     void roundTripOfASecret() {
         try (Secret key = client.generateKey();
              Secret plaintext = memory.fromBytes(PAYLOAD.clone());
-             Secret decrypted = client.decrypt(key, client.encrypt(key, plaintext))) {
+             Secret decrypted = client.decrypt(key, client.encrypt(key, ID, plaintext))) {
             assertTrue(decrypted.contentEquals(plaintext));
         }
     }
@@ -73,9 +77,9 @@ class EncryptionClientTest {
                 byte[] plaintext = new byte[length];
                 Arrays.fill(plaintext, (byte) length);
 
-                byte[] ciphertext = client.encrypt(key, MemorySegment.ofArray(plaintext));
+                byte[] ciphertext = client.encrypt(key, ID, MemorySegment.ofArray(plaintext));
 
-                assertEquals(length + 29, ciphertext.length);
+                assertEquals(length + OVERHEAD, ciphertext.length);
                 try (Secret decrypted = client.decrypt(key, ciphertext)) {
                     assertArrayEquals(plaintext, bytes(decrypted), "length " + length);
                 }
@@ -87,8 +91,8 @@ class EncryptionClientTest {
     void aSecretAndAHeapSegmentEncryptTheSamePlaintext() {
         try (Secret key = client.generateKey();
              Secret plaintext = memory.fromBytes(PAYLOAD.clone())) {
-            byte[] fromSecret = client.encrypt(key, plaintext, CONTEXT);
-            byte[] fromHeap = client.encrypt(key, MemorySegment.ofArray(PAYLOAD), CONTEXT);
+            byte[] fromSecret = client.encrypt(key, ID, plaintext, CONTEXT);
+            byte[] fromHeap = client.encrypt(key, ID, MemorySegment.ofArray(PAYLOAD), CONTEXT);
             try (Secret a = client.decrypt(key, fromSecret, CONTEXT);
                  Secret b = client.decrypt(key, fromHeap, CONTEXT)) {
                 assertTrue(a.contentEquals(b));
@@ -101,19 +105,70 @@ class EncryptionClientTest {
     void theCallersPlaintextIsNotChanged() {
         byte[] plaintext = PAYLOAD.clone();
         try (Secret key = client.generateKey()) {
-            client.encrypt(key, MemorySegment.ofArray(plaintext), CONTEXT);
+            client.encrypt(key, ID, MemorySegment.ofArray(plaintext), CONTEXT);
         }
         assertArrayEquals(PAYLOAD, plaintext);
     }
 
     @Test
-    void formatTwoLayout() {
+    void formatThreeLayout() {
         try (Secret key = client.generateKey()) {
-            byte[] ciphertext = client.encrypt(key, MemorySegment.ofArray(PAYLOAD));
+            byte[] ciphertext = client.encrypt(key, ID, MemorySegment.ofArray(PAYLOAD));
 
-            assertEquals(FORMAT_2, ciphertext[0]);
+            assertEquals(FORMAT_3, ciphertext[0]);
+            assertEquals(ID.length, ciphertext[1]);
+            assertArrayEquals(ID, Arrays.copyOfRange(ciphertext, 2, 2 + ID.length));
             assertEquals(HEADER_LENGTH + PAYLOAD.length + TAG_LENGTH, ciphertext.length);
+            assertEquals(PAYLOAD.length, EncryptionClient.plaintextLength(ciphertext));
         }
+    }
+
+    @Test
+    void theKeyIdNamesTheKey() {
+        try (Secret key = client.generateKey()) {
+            assertArrayEquals(ID, EncryptionClient.keyId(client.encrypt(key, ID, MemorySegment.ofArray(PAYLOAD))));
+            byte[] noId = client.encrypt(key, new byte[0], MemorySegment.ofArray(PAYLOAD));
+            assertArrayEquals(new byte[0], EncryptionClient.keyId(noId));
+            assertEquals(OVERHEAD - ID.length + PAYLOAD.length, noId.length);
+            try (Secret decrypted = client.decrypt(key, noId)) {
+                assertArrayEquals(PAYLOAD, bytes(decrypted));
+            }
+            byte[] longest = new byte[MAX_KEY_ID_LENGTH];
+            Arrays.fill(longest, (byte) 'k');
+            byte[] ciphertext = client.encrypt(key, longest, MemorySegment.ofArray(PAYLOAD));
+            assertArrayEquals(longest, EncryptionClient.keyId(ciphertext));
+            try (Secret decrypted = client.decrypt(key, ciphertext)) {
+                assertArrayEquals(PAYLOAD, bytes(decrypted));
+            }
+        }
+    }
+
+    @Test
+    void aKeyIdThatIsTooLongIsRefused() {
+        try (Secret key = client.generateKey()) {
+            byte[] tooLong = new byte[MAX_KEY_ID_LENGTH + 1];
+            assertThrows(IllegalArgumentException.class,
+                    () -> client.encrypt(key, tooLong, MemorySegment.ofArray(PAYLOAD)));
+            assertThrows(NullPointerException.class, () -> client.encrypt(key, null, MemorySegment.ofArray(PAYLOAD)));
+
+            byte[] ciphertext = client.encrypt(key, ID, MemorySegment.ofArray(PAYLOAD));
+            ciphertext[1] = (byte) (MAX_KEY_ID_LENGTH + 1);
+            DecryptionException e = assertThrows(DecryptionException.class, () -> EncryptionClient.keyId(ciphertext));
+            assertEquals("Key id is longer than 64 bytes: 65", e.getMessage());
+            ciphertext[1] = (byte) 0xff;
+            assertThrows(DecryptionException.class, () -> client.decrypt(key, ciphertext));
+        }
+    }
+
+    @Test
+    void theCallersKeyIdIsNotChanged() {
+        byte[] id = ID.clone();
+        try (Secret key = client.generateKey()) {
+            byte[] ciphertext = client.encrypt(key, id, MemorySegment.ofArray(PAYLOAD));
+            EncryptionClient.keyId(ciphertext)[0] ^= 1;
+            assertArrayEquals(ID, EncryptionClient.keyId(ciphertext), "keyId returns a copy");
+        }
+        assertArrayEquals(ID, id);
     }
 
     @Test
@@ -121,8 +176,9 @@ class EncryptionClientTest {
         try (Secret key = client.generateKey()) {
             Set<String> nonces = new HashSet<>();
             for (int i = 0; i < 1000; i++) {
-                byte[] ciphertext = client.encrypt(key, MemorySegment.ofArray(PAYLOAD));
-                nonces.add(Arrays.toString(Arrays.copyOfRange(ciphertext, 1, 1 + NONCE_LENGTH)));
+                byte[] ciphertext = client.encrypt(key, ID, MemorySegment.ofArray(PAYLOAD));
+                int nonceAt = HEADER_LENGTH - NONCE_LENGTH;
+                nonces.add(Arrays.toString(Arrays.copyOfRange(ciphertext, nonceAt, HEADER_LENGTH)));
             }
             assertEquals(1000, nonces.size());
         }
@@ -131,7 +187,7 @@ class EncryptionClientTest {
     @Test
     void associatedDataRoundTrip() {
         try (Secret key = client.generateKey();
-             Secret decrypted = client.decrypt(key, client.encrypt(key, MemorySegment.ofArray(PAYLOAD), CONTEXT),
+             Secret decrypted = client.decrypt(key, client.encrypt(key, ID, MemorySegment.ofArray(PAYLOAD), CONTEXT),
                      CONTEXT)) {
             assertArrayEquals(PAYLOAD, bytes(decrypted));
         }
@@ -140,12 +196,12 @@ class EncryptionClientTest {
     @Test
     void wrongOrMissingAssociatedDataFails() {
         try (Secret key = client.generateKey()) {
-            byte[] ciphertext = client.encrypt(key, MemorySegment.ofArray(PAYLOAD), CONTEXT);
+            byte[] ciphertext = client.encrypt(key, ID, MemorySegment.ofArray(PAYLOAD), CONTEXT);
 
             assertThrows(DecryptionException.class,
                     () -> client.decrypt(key, ciphertext, "record-43".getBytes(StandardCharsets.UTF_8)));
             assertThrows(DecryptionException.class, () -> client.decrypt(key, ciphertext));
-            byte[] withoutContext = client.encrypt(key, MemorySegment.ofArray(PAYLOAD));
+            byte[] withoutContext = client.encrypt(key, ID, MemorySegment.ofArray(PAYLOAD));
             assertThrows(DecryptionException.class, () -> client.decrypt(key, withoutContext, CONTEXT));
         }
     }
@@ -153,7 +209,7 @@ class EncryptionClientTest {
     @Test
     void changingAnyByteFails() {
         try (Secret key = client.generateKey()) {
-            byte[] ciphertext = client.encrypt(key, MemorySegment.ofArray(PAYLOAD), CONTEXT);
+            byte[] ciphertext = client.encrypt(key, ID, MemorySegment.ofArray(PAYLOAD), CONTEXT);
             for (int i = 0; i < ciphertext.length; i++) {
                 byte[] changed = ciphertext.clone();
                 changed[i] ^= 0x01;
@@ -165,13 +221,14 @@ class EncryptionClientTest {
     @Test
     void truncatedOrUnknownCiphertextFails() {
         try (Secret key = client.generateKey()) {
-            byte[] ciphertext = client.encrypt(key, MemorySegment.ofArray(PAYLOAD));
+            byte[] ciphertext = client.encrypt(key, ID, MemorySegment.ofArray(PAYLOAD));
 
             assertThrows(DecryptionException.class, () -> client.decrypt(key, new byte[0]));
-            assertThrows(DecryptionException.class, () -> client.decrypt(key, Arrays.copyOf(ciphertext, 28)));
+            assertThrows(DecryptionException.class, () -> client.decrypt(key, Arrays.copyOf(ciphertext, 1)));
+            assertThrows(DecryptionException.class, () -> client.decrypt(key, Arrays.copyOf(ciphertext, OVERHEAD - 1)));
             assertThrows(DecryptionException.class,
                     () -> client.decrypt(key, Arrays.copyOf(ciphertext, ciphertext.length - 1)));
-            for (byte format : new byte[]{0, 1, 3, -1}) {
+            for (byte format : new byte[]{0, 1, 2, 4, -1}) {
                 byte[] unknown = ciphertext.clone();
                 unknown[0] = format;
                 DecryptionException e = assertThrows(DecryptionException.class, () -> client.decrypt(key, unknown));
@@ -183,9 +240,9 @@ class EncryptionClientTest {
     @Test
     void anEmptyPlaintextIsAuthenticatedToo() {
         try (Secret key = client.generateKey()) {
-            byte[] ciphertext = client.encrypt(key, MemorySegment.ofArray(new byte[0]), CONTEXT);
+            byte[] ciphertext = client.encrypt(key, ID, MemorySegment.ofArray(new byte[0]), CONTEXT);
 
-            assertEquals(29, ciphertext.length);
+            assertEquals(OVERHEAD, ciphertext.length);
             try (Secret decrypted = client.decrypt(key, ciphertext, CONTEXT)) {
                 assertEquals(0, decrypted.length());
             }
@@ -198,7 +255,7 @@ class EncryptionClientTest {
     void wrongKeyFails() {
         try (Secret key = client.generateKey();
              Secret other = client.generateKey()) {
-            byte[] ciphertext = client.encrypt(key, MemorySegment.ofArray(PAYLOAD));
+            byte[] ciphertext = client.encrypt(key, ID, MemorySegment.ofArray(PAYLOAD));
 
             DecryptionException e = assertThrows(DecryptionException.class, () -> client.decrypt(other, ciphertext));
             assertTrue(e.getMessage().startsWith("Authentication failed"), e.getMessage());
@@ -209,12 +266,13 @@ class EncryptionClientTest {
     void aKeyOfAnotherSizeIsRejected() {
         try (Secret key128 = memory.fromBytes(new byte[16]);
              Secret key = client.generateKey()) {
-            assertThrows(IllegalArgumentException.class, () -> client.encrypt(key128, MemorySegment.ofArray(PAYLOAD)));
-            byte[] ciphertext = client.encrypt(key, MemorySegment.ofArray(PAYLOAD));
+            assertThrows(IllegalArgumentException.class,
+                    () -> client.encrypt(key128, ID, MemorySegment.ofArray(PAYLOAD)));
+            byte[] ciphertext = client.encrypt(key, ID, MemorySegment.ofArray(PAYLOAD));
             assertThrows(IllegalArgumentException.class, () -> client.decrypt(key128, ciphertext));
-            assertThrows(NullPointerException.class, () -> client.encrypt(null, MemorySegment.ofArray(PAYLOAD)));
-            assertThrows(NullPointerException.class, () -> client.encrypt(key, (MemorySegment) null));
-            assertThrows(NullPointerException.class, () -> client.encrypt(key, (Secret) null));
+            assertThrows(NullPointerException.class, () -> client.encrypt(null, ID, MemorySegment.ofArray(PAYLOAD)));
+            assertThrows(NullPointerException.class, () -> client.encrypt(key, ID, (MemorySegment) null));
+            assertThrows(NullPointerException.class, () -> client.encrypt(key, ID, (Secret) null));
             assertThrows(NullPointerException.class, () -> client.decrypt(key, null));
             assertThrows(NullPointerException.class, () -> new EncryptionClient(null));
         }
@@ -229,7 +287,7 @@ class EncryptionClientTest {
 
             byte[] raw = bytes(key);
             try (Secret imported = memory.fromBytes(raw);
-                 Secret decrypted = client.decrypt(imported, client.encrypt(key, MemorySegment.ofArray(PAYLOAD)))) {
+                 Secret decrypted = client.decrypt(imported, client.encrypt(key, ID, MemorySegment.ofArray(PAYLOAD)))) {
                 assertArrayEquals(new byte[KEY_LENGTH], raw, "fromBytes wipes the caller's copy");
                 assertArrayEquals(PAYLOAD, bytes(decrypted));
             }
@@ -245,7 +303,7 @@ class EncryptionClientTest {
              Secret key2 = client.deriveKey(password, salt, CHEAP);
              Secret otherSalt = client.deriveKey(password, client.generateSalt(), CHEAP);
              Secret otherCost = client.deriveKey(password, salt, new Argon2id.Parameters(CHEAP.memoryKiB(), 3, 1));
-             Secret decrypted = client.decrypt(key2, client.encrypt(key1, MemorySegment.ofArray(PAYLOAD)))) {
+             Secret decrypted = client.decrypt(key2, client.encrypt(key1, ID, MemorySegment.ofArray(PAYLOAD)))) {
             assertEquals(KEY_LENGTH, key1.length());
             assertTrue(key1.contentEquals(key2));
             assertFalse(key1.contentEquals(otherSalt));
@@ -316,7 +374,7 @@ class EncryptionClientTest {
                 byte[] plaintext = ("message " + i).getBytes(StandardCharsets.UTF_8);
                 results.add(executor.submit(() -> {
                     for (int j = 0; j < 50; j++) {
-                        try (Secret decrypted = client.decrypt(key, client.encrypt(key,
+                        try (Secret decrypted = client.decrypt(key, client.encrypt(key, ID,
                                 MemorySegment.ofArray(plaintext)))) {
                             if (!Arrays.equals(plaintext, bytes(decrypted))) {
                                 return false;
