@@ -175,6 +175,10 @@ class DecryptIntoTest {
             assertThrows(NullPointerException.class, () -> client.decryptInto(key, ciphertext, null,
                     MemorySegment.ofArray(new byte[PAYLOAD.length])));
             assertThrows(NullPointerException.class, () -> EncryptionClient.plaintextLength(null));
+            assertThrows(NullPointerException.class, () -> client.decryptInto(key, new byte[0], null),
+                    "null before a malformed ciphertext");
+            assertThrows(NullPointerException.class, () -> client.decrypt(key, new byte[0], null),
+                    "null before a malformed ciphertext");
         }
     }
 

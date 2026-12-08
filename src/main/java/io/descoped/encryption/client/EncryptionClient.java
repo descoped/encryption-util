@@ -299,8 +299,8 @@ public final class EncryptionClient {
      */
     public Secret decrypt(Secret key, byte[] ciphertext, byte[] associatedData) {
         checkKey(key);
-        plaintextLength(ciphertext);
         Objects.requireNonNull(associatedData, "associatedData");
+        plaintextLength(ciphertext);
         MemorySegment segment = MemorySegment.ofArray(ciphertext);
         try {
             return Aes256Gcm.decrypt(memory, key, segment.asSlice(1, NONCE_LENGTH),
@@ -357,9 +357,9 @@ public final class EncryptionClient {
      */
     public int decryptInto(Secret key, byte[] ciphertext, byte[] associatedData, MemorySegment plaintext) {
         checkKey(key);
-        int length = plaintextLength(ciphertext);
         Objects.requireNonNull(associatedData, "associatedData");
         Objects.requireNonNull(plaintext, "plaintext");
+        int length = plaintextLength(ciphertext);
         if (plaintext.isReadOnly()) {
             throw new IllegalArgumentException("The plaintext's segment is read-only");
         }
@@ -378,7 +378,7 @@ public final class EncryptionClient {
         List<MemorySegment> aad = associatedData(segment, associatedData);
         try {
             if (out.isNative()) {
-                decrypt(key, segment, aad, out);
+                decryptBody(key, segment, aad, out);
             } else {
                 // OpenSSL writes a heap array chunk by chunk before the tag is checked, and the garbage collector may
                 // move the array in between, leaving copies a wipe cannot reach. So the plaintext is decrypted into
@@ -387,7 +387,7 @@ public final class EncryptionClient {
                 try (Arena arena = Arena.ofConfined()) {
                     MemorySegment buffer = arena.allocate(length);
                     try {
-                        decrypt(key, segment, aad, buffer);
+                        decryptBody(key, segment, aad, buffer);
                         MemorySegment.copy(buffer, 0, out, 0, length);
                     } finally {
                         buffer.fill((byte) 0);
@@ -401,7 +401,7 @@ public final class EncryptionClient {
     }
 
     /** Decrypts format 2's body into {@code out}, native memory; safe-buffers zeroes it unless the tag verifies. */
-    private static void decrypt(Secret key, MemorySegment ciphertext, List<MemorySegment> aad, MemorySegment out) {
+    private static void decryptBody(Secret key, MemorySegment ciphertext, List<MemorySegment> aad, MemorySegment out) {
         key.withSegment(k -> {
             Aes256Gcm.decrypt(k, ciphertext.asSlice(1, NONCE_LENGTH), aad, ciphertext.asSlice(HEADER_LENGTH), out);
             return null;
