@@ -107,6 +107,16 @@ jobs:
           # No Maven cache: the signing key and the Portal token are in this job, so its plugins come fresh from
           # Maven Central, never from a cache another workflow wrote
 
+      # Build-Jdk-Spec records only the major version; the run's summary keeps the exact JDK a rebuild should use
+      - name: The JDK
+        if: steps.published.outputs.yes != 'true'
+        run: |
+          {
+            echo '```'
+            java -version 2>&1
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
       - name: The version (dry run)
         if: inputs.dry_run
         run: ./mvnw --batch-mode --no-transfer-progress versions:set -DnewVersion="$VERSION" -DgenerateBackupPoms=false -DprocessAllModules=true
