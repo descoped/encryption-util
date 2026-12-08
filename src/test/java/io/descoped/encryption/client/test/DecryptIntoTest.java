@@ -102,6 +102,7 @@ class DecryptIntoTest {
 
     @Test
     void aChangedByteLeavesNothingInTheDestination() {
+        assertEquals(0, ID.length % 2, "the key id's length must be even");
         try (Secret key = client.generateKey()) {
             byte[] ciphertext = client.encrypt(key, ID, MemorySegment.ofArray(PAYLOAD), CONTEXT);
             for (int i = 0; i < ciphertext.length; i++) {
@@ -110,6 +111,7 @@ class DecryptIntoTest {
                 int at = i;
                 // A changed format byte is refused before anything is written. Any other fails authentication, and
                 // the plaintext's bytes are zeroed: as many as the changed key id length leaves, the rest untouched.
+                // ID's length is even, so flipping its low bit makes the key id longer and the plaintext shorter.
                 byte[] left = new byte[PAYLOAD.length];
                 Arrays.fill(left, at == 0 ? 0 : EncryptionClient.plaintextLength(changed), left.length, (byte) 0x55);
                 assertNothingLeft(out -> client.decryptInto(key, changed, CONTEXT, out), left, "byte " + at);

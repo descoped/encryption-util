@@ -113,8 +113,9 @@ When it throws, the destination holds nothing of the plaintext: a malformed ciph
 small or overlaps the ciphertext or the associated data, is refused before anything is written, and when
 authentication fails, what was decrypted is zeroed. A heap array receives the plaintext only once its tag has verified,
 with no extra buffer of its size: the ciphertext is read twice, once to check the tag and once to decrypt into the
-array, which is zeroed if anything fails. So don't change the ciphertext, or read the array, until the call returns.
-Native memory receives the plaintext directly, in one pass, so no other thread should read it during the call. Use `decrypt`, which returns a `Secret`, for plaintext
+array, which is zeroed if anything fails. So don't change the ciphertext, or read the array, until the call
+returns. Native memory receives the plaintext directly, in one pass, so no other thread should read it during the
+call. Use `decrypt`, which returns a `Secret`, for plaintext
 that is itself a secret.
 
 ### With a password
