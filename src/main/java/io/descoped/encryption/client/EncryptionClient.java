@@ -22,6 +22,10 @@ import java.util.Objects;
  * cryptography runs in OpenSSL on that memory in place: no key or plaintext is ever copied into a Java array. Only the
  * ciphertext, the salt and the associated data, which are not secret, are Java arrays.
  *
+ * <p>Plaintext that is not secret, such as documents encrypted at rest, may be given as a heap segment to
+ * {@link #encrypt(Secret, MemorySegment, byte[])}, and decrypted into one, or any segment of the caller's, with
+ * {@link #decryptInto(Secret, byte[], byte[], MemorySegment)}, which uses no guarded memory.
+ *
  * <p>Every call to {@link #encrypt(Secret, MemorySegment, byte[])} uses a fresh random 96-bit nonce, made by OpenSSL's
  * generator and never by the caller, and produces a self-describing ciphertext in format 2:
  *
@@ -294,8 +298,96 @@ public final class EncryptionClient {
      */
     public Secret decrypt(Secret key, byte[] ciphertext, byte[] associatedData) {
         checkKey(key);
-        Objects.requireNonNull(ciphertext, "ciphertext");
+        plaintextLength(ciphertext);
         Objects.requireNonNull(associatedData, "associatedData");
+        MemorySegment segment = MemorySegment.ofArray(ciphertext);
+        try {
+            return Aes256Gcm.decrypt(memory, key, segment.asSlice(1, NONCE_LENGTH),
+                    associatedData(segment, associatedData), segment.asSlice(HEADER_LENGTH));
+        } catch (AuthenticationException e) {
+            throw authenticationFailed(e);
+        }
+    }
+
+    /**
+     * Verifies and decrypts a ciphertext made by {@link #encrypt(Secret, MemorySegment)} into the caller's memory.
+     * Same as {@link #decryptInto(Secret, byte[], byte[], MemorySegment)} without associated data.
+     *
+     * @param key        the key the data was encrypted with
+     * @param ciphertext a ciphertext in format 2
+     * @param plaintext  where the plaintext goes, heap or native, at least {@link #plaintextLength(byte[])} bytes
+     * @return the number of bytes written, {@link #plaintextLength(byte[])}
+     * @throws IllegalArgumentException if the key is not {@value #KEY_LENGTH} bytes, or {@code plaintext} is too small
+     *                                  or read-only
+     * @throws DecryptionException      if the ciphertext is malformed, in another format, was encrypted with another
+     *                                  key or associated data, or has been changed
+     * @throws SafeBuffersException     if OpenSSL 3 is not found, or it fails; the ciphertext may be intact
+     */
+    public int decryptInto(Secret key, byte[] ciphertext, MemorySegment plaintext) {
+        return decryptInto(key, ciphertext, NO_DATA, plaintext);
+    }
+
+    /**
+     * Verifies and decrypts a ciphertext made by {@link #encrypt(Secret, MemorySegment, byte[])} into the caller's
+     * memory, for plaintext that is not secret, such as documents or records encrypted at rest. Unlike
+     * {@link #decrypt(Secret, byte[], byte[])} it uses no guarded memory, so the plaintext's size is not bounded by the
+     * locked-memory limit; the key is still read in place, in guarded memory. A heap segment
+     * ({@code MemorySegment.ofArray(bytes)}) puts the plaintext on the Java heap: the caller's choice, for data that is
+     * not secret.
+     *
+     * <p>The first {@link #plaintextLength(byte[])} bytes of {@code plaintext} receive the plaintext; the rest is not
+     * touched. When the call throws, {@code plaintext} holds nothing of the plaintext: a malformed or foreign
+     * ciphertext, a wrong key length or a destination that is too small is refused before anything is written, and
+     * when authentication fails, what was decrypted is zeroed before the exception.
+     *
+     * @param key            the key the data was encrypted with
+     * @param ciphertext     a ciphertext in format 2
+     * @param associatedData the associated data given to encrypt; may be empty
+     * @param plaintext      where the plaintext goes, heap or native, at least {@link #plaintextLength(byte[])} bytes
+     * @return the number of bytes written, {@link #plaintextLength(byte[])}
+     * @throws IllegalArgumentException if the key is not {@value #KEY_LENGTH} bytes, or {@code plaintext} is too small
+     *                                  or read-only
+     * @throws DecryptionException      if the ciphertext is malformed, in another format, was encrypted with another
+     *                                  key or associated data, or has been changed
+     * @throws SafeBuffersException     if OpenSSL 3 is not found, or it fails; the ciphertext may be intact
+     */
+    public int decryptInto(Secret key, byte[] ciphertext, byte[] associatedData, MemorySegment plaintext) {
+        checkKey(key);
+        int length = plaintextLength(ciphertext);
+        Objects.requireNonNull(associatedData, "associatedData");
+        Objects.requireNonNull(plaintext, "plaintext");
+        if (plaintext.isReadOnly()) {
+            throw new IllegalArgumentException("The plaintext's segment is read-only");
+        }
+        if (plaintext.byteSize() < length) {
+            throw new IllegalArgumentException("The plaintext needs " + length + " bytes, the segment has "
+                    + plaintext.byteSize());
+        }
+        MemorySegment segment = MemorySegment.ofArray(ciphertext);
+        List<MemorySegment> aad = associatedData(segment, associatedData);
+        MemorySegment out = plaintext.asSlice(0, length);
+        try {
+            key.withSegment(k -> {
+                Aes256Gcm.decrypt(k, segment.asSlice(1, NONCE_LENGTH), aad, segment.asSlice(HEADER_LENGTH), out);
+                return null;
+            });
+            return length;
+        } catch (AuthenticationException e) {
+            throw authenticationFailed(e);
+        }
+    }
+
+    /**
+     * The length of the plaintext in a ciphertext, for sizing the destination of
+     * {@link #decryptInto(Secret, byte[], byte[], MemorySegment)}: the ciphertext's length less 29 bytes. It checks
+     * the length and the format byte only; whether the ciphertext is authentic is known only when it is decrypted.
+     *
+     * @param ciphertext a ciphertext in format 2
+     * @return the plaintext's length in bytes
+     * @throws DecryptionException if the ciphertext is too short or in another format
+     */
+    public static int plaintextLength(byte[] ciphertext) {
+        Objects.requireNonNull(ciphertext, "ciphertext");
         if (ciphertext.length < HEADER_LENGTH + TAG_LENGTH) {
             throw new DecryptionException("Ciphertext is too short: " + ciphertext.length + " bytes");
         }
@@ -303,13 +395,11 @@ public final class EncryptionClient {
         if (format != FORMAT_2) {
             throw new DecryptionException("Unsupported ciphertext format: " + format);
         }
-        MemorySegment segment = MemorySegment.ofArray(ciphertext);
-        try {
-            return Aes256Gcm.decrypt(memory, key, segment.asSlice(1, NONCE_LENGTH),
-                    associatedData(segment, associatedData), segment.asSlice(HEADER_LENGTH));
-        } catch (AuthenticationException e) {
-            throw new DecryptionException("Authentication failed: wrong key or associated data, or the ciphertext was changed", e);
-        }
+        return ciphertext.length - HEADER_LENGTH - TAG_LENGTH;
+    }
+
+    private static DecryptionException authenticationFailed(AuthenticationException e) {
+        return new DecryptionException("Authentication failed: wrong key or associated data, or the ciphertext was changed", e);
     }
 
     /** The associated data of format 2: the 13-byte header first, then the caller's, if any. */

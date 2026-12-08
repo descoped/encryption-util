@@ -26,6 +26,9 @@ derives on that memory in place. A breaking release: Java 25, a new API on `Secr
 - **Argon2id** (RFC 9106, OWASP's first choice) derives keys from passwords: 64 MiB, 3 passes, 4 lanes by default.
   PBKDF2-HMAC-SHA256 at 600,000 iterations stays for FIPS 140 platforms, as `deriveKeyWithPbkdf2`.
 - **AES-256 only**, with the nonce made by OpenSSL's generator for every encryption, never by the caller.
+- **Data that is not secret** decrypts into your own memory with `decryptInto`, a heap array or native memory, sized
+  by `plaintextLength`. It uses no guarded memory, so a large document is not bounded by the locked-memory limit;
+  the key stays a `Secret`. `decrypt` still returns a `Secret`, for plaintext that is itself a secret.
 - **Format 2 only.** The format is unchanged: a format 2 ciphertext decrypts with the same key.
 
 ### Upgrading from 3.0.1
