@@ -32,8 +32,9 @@ XAES-256-GCM and a key id, and Argon2id for passwords.
 - **Key rotation.** Each ciphertext carries a key id, authenticated, which you choose when you encrypt and read with
   `keyId(ciphertext)`: write with the newest key, read with the key the id names.
 - **Data that is not secret** decrypts into your own memory with `decryptInto`, a heap array or native memory, sized
-  by `plaintextLength`. It uses no guarded memory, so a large document is not bounded by the locked-memory limit;
-  the key stays a `Secret`. `decrypt` still returns a `Secret`, for plaintext that is itself a secret.
+  by `plaintextLength`. It uses no guarded memory, so a large document is not bounded by the locked-memory limit,
+  and a heap array is decrypted into directly, once its tag has verified, so a document of N bytes needs N more; the
+  key stays a `Secret`. `decrypt` still returns a `Secret`, for plaintext that is itself a secret.
 - **Format 3 only**: format byte, key id, 24-byte nonce, data and tag; the whole header is authenticated.
 
 ### Upgrading from 3.0.1
