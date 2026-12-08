@@ -200,8 +200,9 @@ SHA-256; a Maven of your own works too if it is 3.9.0 or newer (not Maven 4 yet)
 
 Builds are reproducible: the jars from a release tag are byte for byte the ones on Maven Central. Build with the
 release's JDK, from 4.0.0 on the exact one in the summary of the GitHub `Release` run (the jar's manifest has only the
-major version, `Build-Jdk-Spec`), from an LF checkout (`.gitattributes` enforces it): `git checkout <tag> && ./mvnw -P central package -DskipTests`, then compare `target/*.jar` (main,
-sources and javadoc) with the same files on repo1.maven.org, byte for byte (`cmp`) or by the `.sha1` next to each.
+major version, `Build-Jdk-Spec`), from an LF checkout (`.gitattributes` enforces it):
+`git checkout <tag> && ./mvnw -P central package -DskipTests`, then compare `target/*.jar` (main, sources and
+javadoc) with the same files on repo1.maven.org, byte for byte (`cmp`) or by the `.sha1` next to each.
 The `.asc` signatures are not reproducible; check them with `gpg --verify` instead.
 
 ```sh

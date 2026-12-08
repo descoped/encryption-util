@@ -84,8 +84,8 @@ gh run watch
 The `Release` workflow (`.github/workflows/release.yml`) checks out the tag `v$version` and builds it on JDK 25 (the
 tag's `.java-version`) with the profiles `central` and `sign`, without tests: every artifact is signed with the release
 signing subkey, and the bundle (16 files) is uploaded to the Central Portal. The job waits until the Portal has
-validated it, a few minutes, so a rejected bundle fails the run. The Portal then publishes it by itself (`autoPublish`), in 10 to 60
-minutes, with no runner waiting. Publishing is final: a version on Central can never be changed or removed. A version
+validated it, a few minutes, so a rejected bundle fails the run. The Portal then publishes it by itself
+(`autoPublish`), in 10 to 60 minutes, with no runner waiting. Publishing is final: a version on Central can never be changed or removed. A version
 already on Central is not uploaded again.
 
 ### 3. The GitHub release

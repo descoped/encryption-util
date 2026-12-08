@@ -2,11 +2,11 @@ name: CI
 
 # One job on the baseline JDK, the version in .java-version (also the POM's java.version): every build compiles with
 # `release` set to it, so the bytecode does not depend on the JDK, and it is the oldest runtime users have. Every
-# run: build, tests, Javadoc and the JPMS consumer smoke test, with the runner's OpenSSL (Ubuntu 26.04: 3.5), where the
-# Argon2id tests must run (ENCRYPTION_UTIL_REQUIRE_ARGON2) rather than be skipped. Pushes to master add coverage and
-# the SonarCloud analysis (not gating). The job `snapshot` publishes SNAPSHOTs to maven.descoped.io (Descoped's AWS CodeArtifact)
-# from master only, on a push or a run by hand there; other branches and pull requests publish nothing. CI publishes
-# nothing to Maven Central: the Release workflow does.
+# run: build, tests, Javadoc and the JPMS consumer smoke test, with the runner's OpenSSL, where the Argon2id tests
+# must run (ENCRYPTION_UTIL_REQUIRE_ARGON2) rather than be skipped: it needs 3.2 or later. Pushes to master add
+# coverage and the SonarCloud analysis (not gating). The job `snapshot` publishes SNAPSHOTs to maven.descoped.io
+# (Descoped's AWS CodeArtifact) from master only, on a push or a run by hand there; other branches and pull requests
+# publish nothing. CI publishes nothing to Maven Central: the Release workflow does.
 on:
   push:
     branches: [master]
