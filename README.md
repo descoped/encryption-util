@@ -10,7 +10,7 @@
 Authenticated encryption for Java with **AES-256-GCM** (128-bit tag), and key derivation from a password with
 **Argon2id** (or PBKDF2-HMAC-SHA256 where FIPS 140 requires it), with **every key, password and plaintext kept off
 the Java heap**. Keys and plaintexts live in guarded native memory from
-[safe-buffers](https://github.com/descoped/safe-buffers), locked, out of core dumps and wiped when closed, and the
+[safe-buffers](https://github.com/descoped/safe-buffers-project), locked, out of core dumps and wiped when closed, and the
 cryptography runs in OpenSSL 3 on that memory in place, through Java's Foreign Function & Memory API. No key or
 plaintext is ever copied into a Java array, so none ends up in a heap dump.
 
@@ -49,7 +49,7 @@ java --enable-native-access=ALL-UNNAMED --class-path ... my.app.Main            
 ```
 
 Guarded memory locks its pages, so the process needs a locked-memory limit (`ulimit -l`) large enough for its
-secrets; safe-buffers' [usage guide](https://github.com/descoped/safe-buffers/blob/main/docs/usage.md) has the
+secrets; safe-buffers' [usage guide](https://github.com/descoped/safe-buffers-project/blob/main/docs/usage.md) has the
 platform details (OpenSSL, `memfd_secret`, containers, seccomp).
 
 Releases need nothing but the dependency: Maven Central is Maven's default repository. What changed in each release:
@@ -194,14 +194,15 @@ Never give it the id `descoped-snapshots`: in CI that server holds the publishin
 ## Building
 
 Build with JDK 25 or newer, on Linux or macOS with OpenSSL 3 (`brew install openssl@3` on macOS); the Argon2id tests
-need OpenSSL 3.2 or later and are skipped, and reported as skipped, without it. `./mvnw` (the Maven Wrapper) downloads
-the pinned Maven, 3.10.2, and checks its SHA-256; a Maven of your own works too if it is 3.9.0 or newer (not Maven 4
-yet).
+need OpenSSL 3.2 or later and are skipped, and reported as skipped, without it (with `ENCRYPTION_UTIL_REQUIRE_ARGON2`
+set, as in CI, they fail instead). `./mvnw` (the Maven Wrapper) downloads the pinned Maven, 3.10.2, and checks its
+SHA-256; a Maven of your own works too if it is 3.9.0 or newer (not Maven 4 yet).
 
 Builds are reproducible: the jars from a release tag are byte for byte the ones on Maven Central. Build with the
-release's JDK (the major version is `Build-Jdk-Spec` in the jar's manifest) from an LF checkout (`.gitattributes`
-enforces it): `git checkout <tag> && ./mvnw -P central package -DskipTests`, then compare `target/*.jar` (main,
-sources and javadoc) with the same files on repo1.maven.org, byte for byte (`cmp`) or by the `.sha1` next to each.
+release's JDK, from 4.0.0 on the exact one in the summary of the GitHub `Release` run (the jar's manifest has only the
+major version, `Build-Jdk-Spec`), from an LF checkout (`.gitattributes` enforces it):
+`git checkout <tag> && ./mvnw -P central package -DskipTests`, then compare `target/*.jar` (main, sources and
+javadoc) with the same files on repo1.maven.org, byte for byte (`cmp`) or by the `.sha1` next to each.
 The `.asc` signatures are not reproducible; check them with `gpg --verify` instead.
 
 ```sh

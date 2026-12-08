@@ -5,19 +5,12 @@
      library, in plain words: a sentence on what the release brings; `### Highlights`, what's new and why it
      matters; `### Upgrading from <last version>`, what they must do or will notice (skip it when nothing changes for
      them); `### Fixes`, the main ones in a line each. Leave out internals (review ids, test names, classes a user
-     never sees); the commits and the docs hold the detail. Commit the section before release:prepare, so the tag
-     holds it.
-     When the repository already has GitHub releases, start with their notes (gh release view <tag>), one section
-     each; demote any `##` heading inside them to `###`, since a `##` line ends the section release.yml reads.
-     A repository whose release JDK is "any from N" names the JDK in each section; the setup's section for the next
-     version leaves it out, with no placeholder (release.yml would copy one into the notes): the pre-release
-     pull request adds it. Notes generated from pull request titles are summarised for users, not copied.
-     Links are absolute (https://github.com/<org>/<repo>/blob/<branch>/...): the section becomes the release page,
-     where a relative link does not resolve. A changelog in another form (Keep a Changelog's `## [x.y.z] - date` and
-     compare links) is converted: headings to `## x.y.z`, the date into the section's text, the link references
-     dropped.
-     From 4.0.0 on, releases are built on the baseline JDK (.java-version) by the Release workflow; 3.0.0 and 3.0.1
-     were built on JDK 27. -->
+     never sees); the commits and the docs hold the detail. No `##` heading inside a section: it ends the section
+     release.yml reads. Links are absolute (https://github.com/descoped/encryption-util/blob/master/...): the section
+     becomes the release page, where a relative link does not resolve. Commit the section before release:prepare,
+     so the tag holds it.
+     From 4.0.0 on, releases are built on the baseline JDK (.java-version) by the Release workflow, which records
+     the exact JDK in its run summary; 3.0.0 and 3.0.1 were built on JDK 27. -->
 
 ## 4.0.0
 
@@ -26,7 +19,7 @@ derives on that memory in place. A breaking release: Java 25, a new API on `Secr
 
 ### Highlights
 
-- **Off the heap.** Keys, passwords and decrypted plaintexts are `Secret`s in [safe-buffers](https://github.com/descoped/safe-buffers)'
+- **Off the heap.** Keys, passwords and decrypted plaintexts are `Secret`s in [safe-buffers](https://github.com/descoped/safe-buffers-project)'
   guarded memory: locked, out of core dumps, wiped when closed. AES-256-GCM, Argon2id and PBKDF2 run in OpenSSL 3
   through the Foreign Function & Memory API, reading that memory where it is, so no heap dump holds a key or a
   plaintext. Tests take a heap dump after each operation and search it for the secret.
@@ -44,6 +37,8 @@ derives on that memory in place. A breaking release: Java 25, a new API on `Secr
   plaintexts are gone. Plaintext is a `Secret`, or a `MemorySegment` for data that is not secret.
 - `deriveKey` is Argon2id; the 3.x derivation (PBKDF2, 600,000 iterations) is `deriveKeyWithPbkdf2`, with the same
   key for the same password and salt. `LEGACY_PBKDF2_ITERATIONS` is gone.
+- Errors: `DecryptionException` means the ciphertext is not authentic or not in format 2. A problem of the platform,
+  OpenSSL missing or guarded memory exhausted, is a `SafeBuffersException`, from any call that makes a `Secret`.
 - Format 1 (written by 2.x) is no longer read. Decrypt it, and data whose key came from 65,536 iterations or a salt
   shorter than 16 bytes, with 3.0.1, and encrypt it again with 4.0.0.
 - See [Upgrading from 3.x](https://github.com/descoped/encryption-util/blob/master/README.md#upgrading-from-3x).
