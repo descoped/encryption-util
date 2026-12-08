@@ -16,10 +16,9 @@ changes, including the ciphertext format table.
 ## Invariants (never violate)
 
 - **Java 25 baseline** (`java.version` 25 in the POM, the same number in `.java-version`): every class file is Java 25
-  whatever JDK builds it. CI builds and tests on that JDK (`ci.yml`, set up from `.java-version`), and once more in
-  an OpenSSL 3.5 image, where the Argon2id tests must run. Change the baseline in all three together: the POM,
-  `.java-version` and that image's tag in `ci.yml`. Nothing above Java 25 in main or test code, and no preview
-  features.
+  whatever JDK builds it. CI builds and tests on that JDK (`ci.yml`, set up from `.java-version`), with the
+  runner's OpenSSL 3.5, where the Argon2id tests must run. Change the baseline in both files together. Nothing above
+  Java 25 in main or test code, and no preview features.
 - **JPMS first.** Exported: `io.descoped.encryption.client` only; `requires transitive io.descoped.safe`, because
   `Secret` and `SecretMemory` are in the API. Users never need `opens`. This module makes no restricted call: users
   grant native access to `io.descoped.safe` only.
@@ -61,7 +60,7 @@ changes, including the ciphertext format table.
   resolved. The tests write the ciphertext layout out as their own constants and do not read the library's.
 - Surefire runs with `--enable-native-access=io.descoped.safe`. OpenSSL 3 is needed (Homebrew `openssl@3` on macOS).
   The Argon2id tests need OpenSSL 3.2: without it they are skipped (reported as skipped) after checking the refusal;
-  with `ENCRYPTION_UTIL_REQUIRE_ARGON2` set (CI's OpenSSL 3.5 job) they must run.
+  with `ENCRYPTION_UTIL_REQUIRE_ARGON2` set (CI, and a release's `release:prepare`) they must run.
 - **The canary gate.** Every public path that touches a key, a password or a plaintext has a case in `HeapCanaryTest`:
   a child JVM (`CanarySubject`) handles a random canary only through that path and dumps its heap, which must hold no
   copy of it (safe-buffers-test-support's `HeapCanary`). A new path is not done until its canary case passes.

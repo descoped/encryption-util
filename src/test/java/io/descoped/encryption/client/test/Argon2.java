@@ -13,9 +13,9 @@ import static org.junit.jupiter.api.Assertions.fail;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /**
- * Argon2id needs OpenSSL 3.2 or later. Where it is missing (GitHub's Ubuntu 24.04 runners have 3.0), the Argon2id tests
- * are skipped, and reported as skipped, after checking that the library refuses with the expected message. CI's
- * OpenSSL 3.5 job sets {@value #REQUIRE}, so there they must run.
+ * Argon2id needs OpenSSL 3.2 or later. Where it is missing (Ubuntu 24.04 and Debian 12 have 3.0), the Argon2id tests
+ * are skipped, and reported as skipped, after checking that the library refuses with the expected message. CI sets
+ * {@value #REQUIRE}, so there they must run.
  */
 final class Argon2 {
 
