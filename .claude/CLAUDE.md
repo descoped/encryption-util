@@ -7,7 +7,7 @@ Guidance for Claude Code in this repository.
 `io.descoped.encryption:encryption-util`, JPMS module `io.descoped.encryption.util`: authenticated encryption with
 AES-256-GCM and key derivation from a password with Argon2id (or PBKDF2-HMAC-SHA256), for Java services, with every
 key, password and plaintext off the Java heap. Owned by Descoped. It is the specific support Descoped's services need,
-built on [safe-buffers](https://github.com/descoped/safe-buffers) (guarded memory and the cryptography through
+built on [safe-buffers](https://github.com/descoped/safe-buffers-project) (guarded memory and the cryptography through
 OpenSSL 3): this library holds the ciphertext format and the parameter policy, safe-buffers the primitives. A
 primitive another library could use belongs in safe-buffers, not here. One public class does the work
 (`EncryptionClient`), with two exceptions. `README.md` is the user documentation and must stay true when behaviour
