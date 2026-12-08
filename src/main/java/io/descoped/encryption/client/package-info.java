@@ -1,5 +1,5 @@
 /**
- * Authenticated encryption with AES-GCM and password-based key derivation with PBKDF2. Start with
- * {@link io.descoped.encryption.client.EncryptionClient}.
+ * Authenticated encryption with AES-256-GCM and key derivation with Argon2id or PBKDF2, with every key, password and
+ * plaintext off the Java heap. Start with {@link io.descoped.encryption.client.EncryptionClient}.
  */
 package io.descoped.encryption.client;

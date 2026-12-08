@@ -2,7 +2,8 @@ name: CI
 
 # One job on the baseline JDK, the version in .java-version (also the POM's java.version): every build compiles with
 # `release` set to it, so the bytecode does not depend on the JDK, and it is the oldest runtime users have. Every
-# run: build, tests, Javadoc and the JPMS consumer smoke test. Pushes to master add coverage and the SonarCloud
+# run: build, tests, Javadoc and the JPMS consumer smoke test, and the tests once more with OpenSSL 3.5 (job openssl),
+# where Argon2id must run: GitHub's Ubuntu 24.04 runners have OpenSSL 3.0, which has no Argon2id. Pushes to master add coverage and the SonarCloud
 # analysis (not gating). The job `snapshot` publishes SNAPSHOTs to maven.descoped.io (Descoped's AWS CodeArtifact)
 # from master only, on a push or a run by hand there; other branches and pull requests publish nothing. CI publishes
 # nothing to Maven Central: the Release workflow does.
@@ -77,12 +78,36 @@ jobs:
       - name: JPMS consumer smoke test
         run: src/it/consumer/run.sh
 
+  # The tests with OpenSSL 3.5 (the image's), where Argon2id is available: with ENCRYPTION_UTIL_REQUIRE_ARGON2 set,
+  # an Argon2id test fails rather than being skipped. The image's JDK is the latest 25.
+  openssl:
+    name: Build (OpenSSL 3.5)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    container:
+      image: maven:3-eclipse-temurin-25
+    env:
+      ENCRYPTION_UTIL_REQUIRE_ARGON2: 'true'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The wrapper needs unzip: without it, it downloads the .tar.gz and checks it against the .zip's checksum.
+      - name: unzip, and the OpenSSL in use
+        run: |
+          apt-get update -qq && apt-get install -y -qq unzip > /dev/null
+          openssl version
+
+      - name: Build and test
+        run: ./mvnw --batch-mode --no-transfer-progress verify
+
   # SNAPSHOTs from master only, on a push or a run by hand there (after a release, whose commits start no CI). Never
   # from another branch, never on a pull request. A safeguard: the release plugin's commits carry [skip ci], but should
   # a release version still be built on master (a run by hand), the job skips the deploy and takes no credentials.
   snapshot:
     name: Publish SNAPSHOTs
-    needs: build
+    needs: [build, openssl]
     if: >-
       github.ref == 'refs/heads/master'
       && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')

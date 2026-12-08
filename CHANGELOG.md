@@ -21,11 +21,39 @@
 
 ## 4.0.0
 
-- Java 25 baseline: the library needs Java 25 or newer.
-- The release is tagged `v4.0.0`: from this release on, tags carry a `v` (earlier releases keep their tags).
-- SNAPSHOTs are now published to Descoped's public SNAPSHOT repository, `https://maven.descoped.io/`, from `master`
-  only (see the [README](https://github.com/descoped/encryption-util/blob/master/README.md#snapshots)).
-- How a release is made: [docs/releasing.md](https://github.com/descoped/encryption-util/blob/master/docs/releasing.md).
+Keys, passwords and plaintexts never touch the Java heap: they live in guarded native memory, and OpenSSL encrypts and
+derives on that memory in place. A breaking release: Java 25, a new API on `Secret`, and Argon2id for passwords.
+
+### Highlights
+
+- **Off the heap.** Keys, passwords and decrypted plaintexts are `Secret`s in [safe-buffers](https://github.com/descoped/safe-buffers)'
+  guarded memory: locked, out of core dumps, wiped when closed. AES-256-GCM, Argon2id and PBKDF2 run in OpenSSL 3
+  through the Foreign Function & Memory API, reading that memory where it is, so no heap dump holds a key or a
+  plaintext. Tests take a heap dump after each operation and search it for the secret.
+- **Argon2id** (RFC 9106, OWASP's first choice) derives keys from passwords: 64 MiB, 3 passes, 4 lanes by default.
+  PBKDF2-HMAC-SHA256 at 600,000 iterations stays for FIPS 140 platforms, as `deriveKeyWithPbkdf2`.
+- **AES-256 only**, with the nonce made by OpenSSL's generator for every encryption, never by the caller.
+- **Format 2 only.** The format is unchanged: a format 2 ciphertext decrypts with the same key.
+
+### Upgrading from 3.0.1
+
+- Java 25 or newer, on Linux or macOS with OpenSSL 3 (3.2 or later for Argon2id), and
+  `--enable-native-access=io.descoped.safe` (or `ALL-UNNAMED` on the class path).
+- `new EncryptionClient(SecretMemory)` replaces `new EncryptionClient(Algorithm)`; `Algorithm` is gone.
+- Keys, passwords and decrypted plaintexts are `Secret`s: `SecretKey`, `char[]` passwords, `importKey` and `byte[]`
+  plaintexts are gone. Plaintext is a `Secret`, or a `MemorySegment` for data that is not secret.
+- `deriveKey` is Argon2id; the 3.x derivation (PBKDF2, 600,000 iterations) is `deriveKeyWithPbkdf2`, with the same
+  key for the same password and salt. `LEGACY_PBKDF2_ITERATIONS` is gone.
+- Format 1 (written by 2.x) is no longer read. Decrypt it, and data whose key came from 65,536 iterations or a salt
+  shorter than 16 bytes, with 3.0.1, and encrypt it again with 4.0.0.
+- See [Upgrading from 3.x](https://github.com/descoped/encryption-util/blob/master/README.md#upgrading-from-3x).
+
+### Also in this release
+
+- Released from CI by the `Release` workflow, tagged `v4.0.0`: tags carry a `v` from this release on (earlier
+  releases keep theirs).
+- SNAPSHOTs are published to `https://maven.descoped.io/` from `master` only
+  (see the [README](https://github.com/descoped/encryption-util/blob/master/README.md#snapshots)).
 
 ## 3.0.1
 

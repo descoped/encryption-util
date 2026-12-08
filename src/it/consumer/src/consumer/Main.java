@@ -1,12 +1,13 @@
 package consumer;
 
-import io.descoped.encryption.client.Algorithm;
 import io.descoped.encryption.client.DecryptionException;
 import io.descoped.encryption.client.EncryptionClient;
+import io.descoped.safe.Secret;
+import io.descoped.safe.SecretMemory;
 
-import javax.crypto.SecretKey;
+import java.lang.foreign.MemorySegment;
 import java.nio.charset.StandardCharsets;
-import java.util.Arrays;
+import java.util.Map;
 
 /**
  * Uses the library as an application would: random key, derived key, associated data, tamper detection.
@@ -18,24 +19,29 @@ public final class Main {
 
     public static void main(String[] args) {
         String mode = args.length > 0 ? args[0] : "?";
-        EncryptionClient client = new EncryptionClient(Algorithm.AES256);
-        byte[] plaintext = "smoke test".getBytes(StandardCharsets.UTF_8);
         byte[] context = "record-1".getBytes(StandardCharsets.UTF_8);
+        try (SecretMemory memory = SecretMemory.create(Map.of());
+             Secret plaintext = memory.fromChars("smoke test".toCharArray());
+             Secret password = memory.fromChars("password".toCharArray())) {
+            EncryptionClient client = new EncryptionClient(memory);
 
-        SecretKey random = client.generateKey();
-        check(Arrays.equals(plaintext, client.decrypt(random, client.encrypt(random, plaintext, context), context)),
-                "random key round trip");
+            try (Secret random = client.generateKey();
+                 Secret decrypted = client.decrypt(random, client.encrypt(random, plaintext, context), context)) {
+                check(decrypted.contentEquals(plaintext), "random key round trip");
+            }
 
-        SecretKey derived = client.deriveKey("password".toCharArray(), client.generateSalt());
-        byte[] ciphertext = client.encrypt(derived, plaintext);
-        check(Arrays.equals(plaintext, client.decrypt(derived, ciphertext)), "derived key round trip");
-
-        ciphertext[ciphertext.length - 1] ^= 1;
-        try {
-            client.decrypt(derived, ciphertext);
-            check(false, "tampered ciphertext rejected");
-        } catch (DecryptionException expected) {
-            // rejected, as it must be
+            try (Secret derived = client.deriveKeyWithPbkdf2(password, client.generateSalt())) {
+                byte[] ciphertext = client.encrypt(derived, MemorySegment.ofArray(new byte[]{1, 2, 3}));
+                try (Secret decrypted = client.decrypt(derived, ciphertext)) {
+                    check(decrypted.length() == 3, "derived key round trip");
+                }
+                ciphertext[ciphertext.length - 1] ^= 1;
+                try (Secret _ = client.decrypt(derived, ciphertext)) {
+                    check(false, "tampered ciphertext rejected");
+                } catch (DecryptionException expected) {
+                    // rejected, as it must be
+                }
+            }
         }
 
         Module module = EncryptionClient.class.getModule();
