@@ -11,8 +11,9 @@ and must stay true when behaviour changes, including the ciphertext format table
 
 ## Invariants (never violate)
 
-- **Java 17 baseline** (`maven.compiler.release` 17): every class file is Java 17 whatever JDK builds it. CI builds
-  and tests on JDK 17 only, in one job (`ci.yml`). Nothing above Java 17 in main or test code (for example,
+- **Java 17 baseline** (`java.version` 17 in the POM, the same number in `.java-version`): every class file is Java 17
+  whatever JDK builds it. CI builds and tests on that JDK only, in one job (`ci.yml`), set up from `.java-version`.
+  Change the baseline in both files together. Nothing above Java 17 in main or test code (for example,
   `ExecutorService` is not `AutoCloseable` on 17).
 - **JPMS first.** Exported: `io.descoped.encryption.client` only. Users never need `opens`.
 - **No runtime dependencies.** The JDK's JCA providers only. Adding a dependency (for example BouncyCastle for
