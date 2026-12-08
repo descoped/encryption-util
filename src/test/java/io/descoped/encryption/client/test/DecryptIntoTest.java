@@ -12,6 +12,7 @@ import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
 import java.nio.charset.StandardCharsets;
+import java.security.SecureRandom;
 import java.util.Arrays;
 import java.util.Map;
 import java.util.function.Function;
@@ -107,8 +108,31 @@ class DecryptIntoTest {
                 byte[] changed = ciphertext.clone();
                 changed[i] ^= 0x01;
                 int at = i;
-                assertNothingLeft(out -> client.decryptInto(key, changed, CONTEXT, out), "byte " + at);
+                // A changed format byte is refused before anything is written. Any other fails authentication, and
+                // the plaintext's bytes are zeroed: as many as the changed key id length leaves, the rest untouched.
+                byte[] left = new byte[PAYLOAD.length];
+                Arrays.fill(left, at == 0 ? 0 : EncryptionClient.plaintextLength(changed), left.length, (byte) 0x55);
+                assertNothingLeft(out -> client.decryptInto(key, changed, CONTEXT, out), left, "byte " + at);
             }
+        }
+    }
+
+    /** Larger than safe-buffers' chunks: a changed tag byte leaves a heap destination all zeros, and none leaves it right. */
+    @Test
+    void aLargeHeapDestinationIsZeroedWhenTheTagFails() {
+        byte[] large = new byte[3 * 1024 * 1024 + 17];
+        new SecureRandom().nextBytes(large);
+        try (Secret key = client.generateKey()) {
+            byte[] ciphertext = client.encrypt(key, ID, MemorySegment.ofArray(large), CONTEXT);
+            byte[] out = new byte[large.length];
+            assertEquals(large.length, client.decryptInto(key, ciphertext, CONTEXT, MemorySegment.ofArray(out)));
+            assertArrayEquals(large, out);
+
+            ciphertext[ciphertext.length - 1] ^= 0x01;
+            Arrays.fill(out, (byte) 0x55);
+            assertThrows(DecryptionException.class,
+                    () -> client.decryptInto(key, ciphertext, CONTEXT, MemorySegment.ofArray(out)));
+            assertArrayEquals(new byte[large.length], out);
         }
     }
 
@@ -184,15 +208,22 @@ class DecryptIntoTest {
         }
     }
 
-    /** The decryption fails, and leaves the destination all zeros: heap and native, prefilled with zeros. */
+    /** The decryption fails, and leaves the destination all zeros: heap and native, filled with 0x55 before. */
     private static void assertNothingLeft(Function<MemorySegment, Integer> decrypt, String what) {
+        assertNothingLeft(decrypt, new byte[PAYLOAD.length], what);
+    }
+
+    /** The decryption fails, and leaves the destination, filled with 0x55 before, as {@code left}. */
+    private static void assertNothingLeft(Function<MemorySegment, Integer> decrypt, byte[] left, String what) {
         byte[] heap = new byte[PAYLOAD.length];
+        Arrays.fill(heap, (byte) 0x55);
         assertThrows(DecryptionException.class, () -> decrypt.apply(MemorySegment.ofArray(heap)), what);
-        assertArrayEquals(new byte[PAYLOAD.length], heap, what);
+        assertArrayEquals(left, heap, what);
         try (Arena arena = Arena.ofConfined()) {
             MemorySegment out = arena.allocate(PAYLOAD.length);
+            out.fill((byte) 0x55);
             assertThrows(DecryptionException.class, () -> decrypt.apply(out), what);
-            assertArrayEquals(new byte[PAYLOAD.length], out.toArray(ValueLayout.JAVA_BYTE), what);
+            assertArrayEquals(left, out.toArray(ValueLayout.JAVA_BYTE), what);
         }
     }
 }
