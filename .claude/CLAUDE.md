@@ -31,7 +31,8 @@ changes, including the ciphertext format table.
   library: keys, passwords and decrypted plaintexts are `Secret`s, and the cryptography is safe-buffers' (OpenSSL),
   reading segments in place. Never the JDK's JCE (`Cipher`, `Mac`, `SecretKeyFactory`, `SecureRandom`) for secret
   material: it copies through heap arrays. Only the ciphertext, the salt and the associated data, which are not
-  secret, are `byte[]`. A plaintext the caller gives as a heap segment is the caller's choice.
+  secret, are `byte[]`. A plaintext the caller gives as a heap segment, to `encrypt` or as `decryptInto`'s
+  destination (for data that is not secret), is the caller's choice; `decrypt` always returns a `Secret`.
 - **Cryptography.**
   - AES-256-GCM only, with a 128-bit tag, and a fresh 96-bit nonce from safe-buffers' `Aes256Gcm.nonce()` (OpenSSL's
     generator) on every encryption. Never a caller-supplied nonce, a counter, or a reused nonce.
