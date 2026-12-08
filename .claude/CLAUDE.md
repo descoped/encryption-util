@@ -37,8 +37,9 @@ and must stay true when behaviour changes, including the ciphertext format table
   - Nothing is returned from a failed decryption. A key, password or plaintext never appears in an exception
     message. Nothing is logged.
   - Intermediate key and password material is cleared. The caller's arrays are never modified.
-- **Publishing.** Releases only by the owner, to Maven Central; SNAPSHOTs only from CI to maven.descoped.io. Never
-  add `<distributionManagement>`, and no AWS account ID or CodeArtifact endpoint in any public file (POM, workflow,
+- **Publishing.** Releases only on the owner's word ("release X.Y.Z" approves every step), to Maven Central, by the
+  `Release` workflow; SNAPSHOTs only from CI to maven.descoped.io, from `master` only. Never add
+  `<distributionManagement>`, and no AWS account ID or CodeArtifact endpoint in any public file (POM, workflow,
   deployed POM, CI log). How: [releasing](../docs/releasing.md). Tags are `v<version>` from `v4.0.0` on; `3.0.1` and
   earlier keep their bare tags.
 
@@ -64,5 +65,5 @@ and must stay true when behaviour changes, including the ciphertext format table
 ./mvnw verify javadoc:javadoc    # plus Javadoc with doclint, warnings fail the build
 src/it/consumer/run.sh           # after package: a separate named module uses the jar, module path and class path
 ./mvnw verify -P coverage        # JaCoCo report in target/site/jacoco
-gh workflow run ci.yml --ref <branch>  # publish X.Y.Z-<branch>-SNAPSHOT to maven.descoped.io
+gh workflow run ci.yml --ref <branch>  # build and test a branch; only on master does it publish the SNAPSHOT
 ```
