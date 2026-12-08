@@ -144,9 +144,9 @@ key derived from a new 16-byte salt.
 
 ## Snapshots
 
-SNAPSHOTs, for development across repositories, are on `https://maven.descoped.io/`: `X.Y.Z-SNAPSHOT` from `master`,
-`X.Y.Z-<branch>-SNAPSHOT` from a branch. Builds older than the newest are deleted after 14 days, and a branch SNAPSHOT
-30 days after its last build, so depend on `X.Y.Z-SNAPSHOT`, never on a timestamped build. To use one, put the
+SNAPSHOTs, for development across repositories, are on `https://maven.descoped.io/`: `X.Y.Z-SNAPSHOT`, from `master`
+only. Builds older than the newest are deleted after 14 days, so depend on `X.Y.Z-SNAPSHOT`, never on a timestamped
+build. To use one, put the
 `<repository>` element below in your POM's `<repositories>`, or the whole profile in your `~/.m2/settings.xml`:
 
 ```xml
@@ -178,8 +178,8 @@ Build with JDK 25 or newer. `./mvnw` (the Maven Wrapper) downloads the pinned Ma
 a Maven of your own works too if it is 3.9.0 or newer (not Maven 4 yet).
 
 Builds are reproducible from 3.0.1 on: the jars from a release tag are byte for byte the ones on Maven Central. Build
-with the JDK the release's [CHANGELOG](CHANGELOG.md) section names (the major version is `Build-Jdk-Spec` in the jar's
-manifest) from an LF checkout (`.gitattributes` enforces it): `git checkout <tag> && ./mvnw -P central package
+with the release's JDK (the major version is `Build-Jdk-Spec` in the jar's manifest; 3.0.0 and 3.0.1 were built on JDK
+27, releases from 4.0.0 on are built on JDK 25 by the `Release` workflow) from an LF checkout (`.gitattributes` enforces it): `git checkout <tag> && ./mvnw -P central package
 -DskipTests`, then compare `target/*.jar` (main, sources and javadoc) with the same files on repo1.maven.org, byte for
 byte (`cmp`) or by the `.sha1` next to each. The `.asc` signatures are not reproducible; check them with `gpg --verify`
 instead.
