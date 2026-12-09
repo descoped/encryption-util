@@ -15,6 +15,11 @@ safe_version=$(./mvnw -q help:evaluate -Dexpression=safe-buffers.version -Dforce
 repository=$(./mvnw -q help:evaluate -Dexpression=settings.localRepository -DforceStdout)
 safe="$repository/io/descoped/safe/safe-buffers/$safe_version/safe-buffers-$safe_version.jar"
 [ -f "$safe" ] || { echo "safe-buffers $safe_version is not in $repository: run ./mvnw package first" >&2; exit 1; }
+# JSpecify is needed only to compile the library (requires static), so only jdeps gets it: the consumer compiles and
+# runs without it, which shows that users need no JSpecify jar.
+jspecify_version=$(./mvnw -q help:evaluate -Dexpression=jspecify.version -DforceStdout)
+jspecify="$repository/org/jspecify/jspecify/$jspecify_version/jspecify-$jspecify_version.jar"
+[ -f "$jspecify" ] || { echo "jspecify $jspecify_version is not in $repository: run ./mvnw package first" >&2; exit 1; }
 
 rm -rf "$out"
 mkdir -p "$out/classes"
@@ -24,7 +29,7 @@ echo "== library module descriptor"
 jar --describe-module --file "$jar"
 
 echo "== jdeps: requires that are missing or unused"
-jdeps --multi-release "$release" --module-path "$jar:$safe" --check io.descoped.encryption.util
+jdeps --multi-release "$release" --module-path "$jar:$safe:$jspecify" --check io.descoped.encryption.util
 
 echo "== module path"
 java --enable-native-access=io.descoped.safe --module-path "$jar:$safe:$out/classes" --module consumer/consumer.Main module

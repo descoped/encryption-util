@@ -27,6 +27,7 @@
              release:prepare sets it to the release time. -->
         <project.build.outputTimestamp>2026-12-08T14:26:05Z</project.build.outputTimestamp>
 
+        <jspecify.version>1.0.1</jspecify.version>
         <junit.version>6.1.3</junit.version>
         <safe-buffers.version>0.1.0-SNAPSHOT</safe-buffers.version>
         <!-- Empty unless the coverage profile's JaCoCo agent sets it; surefire's argLine adds native access to it. -->
@@ -90,6 +91,14 @@
             <groupId>io.descoped.safe</groupId>
             <artifactId>safe-buffers</artifactId>
             <version>${safe-buffers.version}</version>
+        </dependency>
+        <!-- Nullness annotations for Kotlin: needed only to compile this module. Kotlin reads them from the class files
+             without the jar, and javac ignores them, so no user needs JSpecify (requires static, not transitive). -->
+        <dependency>
+            <groupId>org.jspecify</groupId>
+            <artifactId>jspecify</artifactId>
+            <version>${jspecify.version}</version>
+            <optional>true</optional>
         </dependency>
         <!-- The canary heap-dump harness: proves that keys, passwords and plaintexts stay off the Java heap. -->
         <dependency>

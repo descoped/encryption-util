@@ -36,6 +36,8 @@ XAES-256-GCM and a key id, and Argon2id for passwords.
   and a heap array is decrypted into directly, once its tag has verified, so a document of N bytes needs N more; the
   key stays a `Secret`. `decrypt` still returns a `Secret`, for plaintext that is itself a secret.
 - **Format 3 only**: format byte, key id, 24-byte nonce, data and tag; the whole header is authenticated.
+- **Kotlin**: the API is null-marked with [JSpecify](https://jspecify.dev), so Kotlin sees non-null types. JSpecify
+  is needed only to compile the library; you need no JSpecify jar.
 
 ### Upgrading from 3.0.1
 
