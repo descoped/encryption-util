@@ -65,8 +65,8 @@ jobs:
       - name: The OpenSSL in use
         run: openssl version
 
-      # --update-snapshots, here and in the snapshot job's deploy: the Maven cache may hold a dependency's SNAPSHOT
-      # (safe-buffers) that counts as checked today, though a newer one is on maven.descoped.io.
+      # --update-snapshots, here and in the snapshot job's deploy: when a dependency is a SNAPSHOT, the Maven cache may
+      # hold one that counts as checked today, though a newer one is on maven.descoped.io.
       - name: Build, test and Javadoc
         if: github.event_name != 'push'
         run: ./mvnw --batch-mode --no-transfer-progress --update-snapshots verify javadoc:javadoc
