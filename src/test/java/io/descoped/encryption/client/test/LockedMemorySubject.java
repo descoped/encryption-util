@@ -28,10 +28,8 @@ public final class LockedMemorySubject {
 
     /**
      * Encrypts and decrypts a 64 MiB plaintext both ways, and prints what happened.
-     *
-     * @param args none
      */
-    public static void main(String[] args) {
+    public static void main() {
         try (SecretMemory memory = SecretMemory.create(Map.of(SecretMemory.LOCK_KEY, "required"))) {
             EncryptionClient client = new EncryptionClient(memory);
             try (Secret key = client.generateKey()) {
@@ -49,9 +47,9 @@ public final class LockedMemorySubject {
         client.decryptInto(key, ciphertext, MemorySegment.ofArray(out));
         System.out.println("DECRYPT INTO " + Arrays.equals(plaintext, out));
 
-        try (Secret _ = client.decrypt(key, ciphertext)) {
+        try (var _ = client.decrypt(key, ciphertext)) {
             System.out.println("DECRYPT REFUSED false");
-        } catch (SafeBuffersException e) {
+        } catch (SafeBuffersException _) {
             System.out.println("DECRYPT REFUSED true");
         }
     }

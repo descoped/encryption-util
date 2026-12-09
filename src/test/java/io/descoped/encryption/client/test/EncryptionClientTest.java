@@ -147,9 +147,9 @@ class EncryptionClientTest {
     void aKeyIdThatIsTooLongIsRefused() {
         try (Secret key = client.generateKey()) {
             byte[] tooLong = new byte[MAX_KEY_ID_LENGTH + 1];
-            assertThrows(IllegalArgumentException.class,
-                    () -> client.encrypt(key, tooLong, MemorySegment.ofArray(PAYLOAD)));
-            assertThrows(NullPointerException.class, () -> client.encrypt(key, null, MemorySegment.ofArray(PAYLOAD)));
+            MemorySegment payload = MemorySegment.ofArray(PAYLOAD);
+            assertThrows(IllegalArgumentException.class, () -> client.encrypt(key, tooLong, payload));
+            assertThrows(NullPointerException.class, () -> client.encrypt(key, null, payload));
 
             byte[] ciphertext = client.encrypt(key, ID, MemorySegment.ofArray(PAYLOAD));
             ciphertext[1] = (byte) (MAX_KEY_ID_LENGTH + 1);
@@ -198,8 +198,8 @@ class EncryptionClientTest {
         try (Secret key = client.generateKey()) {
             byte[] ciphertext = client.encrypt(key, ID, MemorySegment.ofArray(PAYLOAD), CONTEXT);
 
-            assertThrows(DecryptionException.class,
-                    () -> client.decrypt(key, ciphertext, "record-43".getBytes(StandardCharsets.UTF_8)));
+            byte[] otherContext = "record-43".getBytes(StandardCharsets.UTF_8);
+            assertThrows(DecryptionException.class, () -> client.decrypt(key, ciphertext, otherContext));
             assertThrows(DecryptionException.class, () -> client.decrypt(key, ciphertext));
             byte[] withoutContext = client.encrypt(key, ID, MemorySegment.ofArray(PAYLOAD));
             assertThrows(DecryptionException.class, () -> client.decrypt(key, withoutContext, CONTEXT));
@@ -223,11 +223,10 @@ class EncryptionClientTest {
         try (Secret key = client.generateKey()) {
             byte[] ciphertext = client.encrypt(key, ID, MemorySegment.ofArray(PAYLOAD));
 
-            assertThrows(DecryptionException.class, () -> client.decrypt(key, new byte[0]));
-            assertThrows(DecryptionException.class, () -> client.decrypt(key, Arrays.copyOf(ciphertext, 1)));
-            assertThrows(DecryptionException.class, () -> client.decrypt(key, Arrays.copyOf(ciphertext, OVERHEAD - 1)));
-            assertThrows(DecryptionException.class,
-                    () -> client.decrypt(key, Arrays.copyOf(ciphertext, ciphertext.length - 1)));
+            for (int length : new int[]{0, 1, OVERHEAD - 1, ciphertext.length - 1}) {
+                byte[] truncated = Arrays.copyOf(ciphertext, length);
+                assertThrows(DecryptionException.class, () -> client.decrypt(key, truncated), "length " + length);
+            }
             for (byte format : new byte[]{0, 1, 2, 4, -1}) {
                 byte[] unknown = ciphertext.clone();
                 unknown[0] = format;
@@ -266,11 +265,11 @@ class EncryptionClientTest {
     void aKeyOfAnotherSizeIsRejected() {
         try (Secret key128 = memory.fromBytes(new byte[16]);
              Secret key = client.generateKey()) {
-            assertThrows(IllegalArgumentException.class,
-                    () -> client.encrypt(key128, ID, MemorySegment.ofArray(PAYLOAD)));
-            byte[] ciphertext = client.encrypt(key, ID, MemorySegment.ofArray(PAYLOAD));
+            MemorySegment payload = MemorySegment.ofArray(PAYLOAD);
+            assertThrows(IllegalArgumentException.class, () -> client.encrypt(key128, ID, payload));
+            byte[] ciphertext = client.encrypt(key, ID, payload);
             assertThrows(IllegalArgumentException.class, () -> client.decrypt(key128, ciphertext));
-            assertThrows(NullPointerException.class, () -> client.encrypt(null, ID, MemorySegment.ofArray(PAYLOAD)));
+            assertThrows(NullPointerException.class, () -> client.encrypt(null, ID, payload));
             assertThrows(NullPointerException.class, () -> client.encrypt(key, ID, (MemorySegment) null));
             assertThrows(NullPointerException.class, () -> client.encrypt(key, ID, (Secret) null));
             assertThrows(NullPointerException.class, () -> client.decrypt(key, null));
@@ -315,7 +314,8 @@ class EncryptionClientTest {
     @Test
     void theDefaultKeyDerivationIsArgon2idAtRfc9106sRecommendedCost() {
         Argon2.assumeAvailable();
-        assertEquals(new Argon2id.Parameters(65_536, 3, 4), EncryptionClient.ARGON2ID_PARAMETERS);
+        Argon2id.Parameters parameters = EncryptionClient.ARGON2ID_PARAMETERS;
+        assertEquals(new Argon2id.Parameters(65_536, 3, 4), parameters);
         byte[] salt = client.generateSalt();
         try (Secret password = memory.fromChars("SECURE_KMS_TOKEN".toCharArray());
              Secret byDefault = client.deriveKey(password, salt);
