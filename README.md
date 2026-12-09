@@ -35,8 +35,7 @@ plaintext is ever copied into a Java array, so none ends up in a heap dump.
 </dependency>
 ```
 
-4.0.0 is not released yet: until it is, use `4.0.0-SNAPSHOT` (see [Snapshots](#snapshots)). 3.0.1 is the last
-release; 4.0.0 is not compatible with it (see [Upgrading from 3.x](#upgrading-from-3x)).
+4.0.0 is not compatible with 3.x (see [Upgrading from 3.x](#upgrading-from-3x)).
 
 ```java
 module my.app {
