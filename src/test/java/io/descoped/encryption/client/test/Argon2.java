@@ -40,7 +40,7 @@ final class Argon2 {
     private static boolean probe() {
         try (SecretMemory memory = SecretMemory.create(Map.of());
              Secret password = memory.fromBytes(new byte[]{1});
-             Secret _ = Argon2id.derive(memory, password, MemorySegment.ofArray(new byte[16]),
+             var _ = Argon2id.derive(memory, password, MemorySegment.ofArray(new byte[16]),
                      new Argon2id.Parameters(Argon2id.Parameters.MIN_MEMORY_KIB, 2, 1), 16)) {
             return true;
         } catch (SafeBuffersException e) {

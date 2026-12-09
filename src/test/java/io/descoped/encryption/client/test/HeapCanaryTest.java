@@ -3,6 +3,8 @@ package io.descoped.encryption.client.test;
 import io.descoped.safe.test.support.HeapCanary;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.nio.file.Path;
 
@@ -23,40 +25,21 @@ class HeapCanaryTest {
     @TempDir
     Path dir;
 
-    @Test
-    void thePlaintextStaysOffTheHeap() throws Exception {
-        HeapCanary.Run run = HeapCanary.create(dir).run(SUBJECT, "plaintext").assertClean();
-        assertTrue(run.output().contains("ROUND TRIP true"), run.output());
-    }
-
-    @Test
-    void theKeyStaysOffTheHeap() throws Exception {
-        HeapCanary.Run run = HeapCanary.create(dir).run(SUBJECT, "key").assertClean();
-        assertTrue(run.output().contains("ROUND TRIP true"), run.output());
+    /** Each path, by the subject's mode for it. */
+    @ParameterizedTest(name = "{0} stays off the heap")
+    @ValueSource(strings = {"plaintext", "key", "decrypt-into-key", "decrypt-into-native", "pbkdf2"})
+    void staysOffTheHeap(String mode) throws Exception {
+        assertRoundTripIsClean(mode);
     }
 
     @Test
     void anArgon2idPasswordAndItsKeyStayOffTheHeap() throws Exception {
         assumeTrue(Argon2.available(), "Argon2id needs OpenSSL 3.2 or later");
-        HeapCanary.Run run = HeapCanary.create(dir).run(SUBJECT, "argon2id").assertClean();
-        assertTrue(run.output().contains("ROUND TRIP true"), run.output());
+        assertRoundTripIsClean("argon2id");
     }
 
-    @Test
-    void theKeyOfDecryptIntoStaysOffTheHeap() throws Exception {
-        HeapCanary.Run run = HeapCanary.create(dir).run(SUBJECT, "decrypt-into-key").assertClean();
-        assertTrue(run.output().contains("ROUND TRIP true"), run.output());
-    }
-
-    @Test
-    void aPlaintextDecryptedIntoNativeMemoryStaysOffTheHeap() throws Exception {
-        HeapCanary.Run run = HeapCanary.create(dir).run(SUBJECT, "decrypt-into-native").assertClean();
-        assertTrue(run.output().contains("ROUND TRIP true"), run.output());
-    }
-
-    @Test
-    void aPbkdf2PasswordAndItsKeyStayOffTheHeap() throws Exception {
-        HeapCanary.Run run = HeapCanary.create(dir).run(SUBJECT, "pbkdf2").assertClean();
+    private void assertRoundTripIsClean(String mode) throws Exception {
+        HeapCanary.Run run = HeapCanary.create(dir).run(SUBJECT, mode).assertClean();
         assertTrue(run.output().contains("ROUND TRIP true"), run.output());
     }
 }

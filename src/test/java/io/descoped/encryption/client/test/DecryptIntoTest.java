@@ -132,8 +132,8 @@ class DecryptIntoTest {
 
             ciphertext[ciphertext.length - 1] ^= 0x01;
             Arrays.fill(out, (byte) 0x55);
-            assertThrows(DecryptionException.class,
-                    () -> client.decryptInto(key, ciphertext, CONTEXT, MemorySegment.ofArray(out)));
+            MemorySegment destination = MemorySegment.ofArray(out);
+            assertThrows(DecryptionException.class, () -> client.decryptInto(key, ciphertext, CONTEXT, destination));
             assertArrayEquals(new byte[large.length], out);
         }
     }
@@ -161,7 +161,8 @@ class DecryptIntoTest {
                 assertThrows(DecryptionException.class, () -> EncryptionClient.plaintextLength(bad));
                 byte[] out = new byte[PAYLOAD.length];
                 Arrays.fill(out, (byte) 0x55);
-                assertThrows(DecryptionException.class, () -> client.decryptInto(key, bad, MemorySegment.ofArray(out)));
+                MemorySegment destination = MemorySegment.ofArray(out);
+                assertThrows(DecryptionException.class, () -> client.decryptInto(key, bad, destination));
                 byte[] untouched = new byte[PAYLOAD.length];
                 Arrays.fill(untouched, (byte) 0x55);
                 assertArrayEquals(untouched, out);
@@ -179,29 +180,27 @@ class DecryptIntoTest {
              Secret key128 = memory.fromBytes(new byte[16])) {
             byte[] ciphertext = client.encrypt(key, ID, MemorySegment.ofArray(PAYLOAD));
             byte[] small = new byte[PAYLOAD.length - 1];
+            MemorySegment tooSmall = MemorySegment.ofArray(small);
+            MemorySegment readOnly = MemorySegment.ofArray(new byte[PAYLOAD.length]).asReadOnly();
+            MemorySegment out = MemorySegment.ofArray(new byte[PAYLOAD.length]);
 
-            assertThrows(IllegalArgumentException.class,
-                    () -> client.decryptInto(key, ciphertext, MemorySegment.ofArray(small)));
+            assertThrows(IllegalArgumentException.class, () -> client.decryptInto(key, ciphertext, tooSmall));
             assertArrayEquals(new byte[small.length], small);
-            assertThrows(IllegalArgumentException.class, () -> client.decryptInto(key, ciphertext,
-                    MemorySegment.ofArray(new byte[PAYLOAD.length]).asReadOnly()));
-            assertThrows(IllegalArgumentException.class,
-                    () -> client.decryptInto(key128, ciphertext, MemorySegment.ofArray(new byte[PAYLOAD.length])));
+            assertThrows(IllegalArgumentException.class, () -> client.decryptInto(key, ciphertext, readOnly));
+            assertThrows(IllegalArgumentException.class, () -> client.decryptInto(key128, ciphertext, out));
             byte[] copy = ciphertext.clone();
-            assertThrows(IllegalArgumentException.class,
-                    () -> client.decryptInto(key, copy, MemorySegment.ofArray(copy)), "decrypting over the ciphertext");
+            MemorySegment overCiphertext = MemorySegment.ofArray(copy);
+            assertThrows(IllegalArgumentException.class, () -> client.decryptInto(key, copy, overCiphertext),
+                    "decrypting over the ciphertext");
             assertArrayEquals(ciphertext, copy);
             byte[] aad = new byte[PAYLOAD.length];
-            assertThrows(IllegalArgumentException.class,
-                    () -> client.decryptInto(key, ciphertext, aad, MemorySegment.ofArray(aad)),
+            MemorySegment overAad = MemorySegment.ofArray(aad);
+            assertThrows(IllegalArgumentException.class, () -> client.decryptInto(key, ciphertext, aad, overAad),
                     "decrypting over the associated data");
             assertThrows(NullPointerException.class, () -> client.decryptInto(key, ciphertext, null));
-            assertThrows(NullPointerException.class,
-                    () -> client.decryptInto(key, null, MemorySegment.ofArray(new byte[1])));
-            assertThrows(NullPointerException.class,
-                    () -> client.decryptInto(null, ciphertext, MemorySegment.ofArray(new byte[PAYLOAD.length])));
-            assertThrows(NullPointerException.class, () -> client.decryptInto(key, ciphertext, null,
-                    MemorySegment.ofArray(new byte[PAYLOAD.length])));
+            assertThrows(NullPointerException.class, () -> client.decryptInto(key, null, out));
+            assertThrows(NullPointerException.class, () -> client.decryptInto(null, ciphertext, out));
+            assertThrows(NullPointerException.class, () -> client.decryptInto(key, ciphertext, null, out));
             assertThrows(NullPointerException.class, () -> EncryptionClient.plaintextLength(null));
             assertThrows(NullPointerException.class, () -> client.decryptInto(key, new byte[0], null),
                     "null before a malformed ciphertext");
@@ -219,7 +218,8 @@ class DecryptIntoTest {
     private static void assertNothingLeft(Function<MemorySegment, Integer> decrypt, byte[] left, String what) {
         byte[] heap = new byte[PAYLOAD.length];
         Arrays.fill(heap, (byte) 0x55);
-        assertThrows(DecryptionException.class, () -> decrypt.apply(MemorySegment.ofArray(heap)), what);
+        MemorySegment destination = MemorySegment.ofArray(heap);
+        assertThrows(DecryptionException.class, () -> decrypt.apply(destination), what);
         assertArrayEquals(left, heap, what);
         try (Arena arena = Arena.ofConfined()) {
             MemorySegment out = arena.allocate(PAYLOAD.length);

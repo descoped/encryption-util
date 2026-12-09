@@ -79,6 +79,10 @@ public final class EncryptionClient {
     /** Format byte and key id length; then the key id, then the nonce. */
     private static final int FIXED_HEADER_LENGTH = 2;
 
+    /** Parameter names in null checks' messages. */
+    private static final String PLAINTEXT = "plaintext";
+    private static final String ASSOCIATED_DATA = "associatedData";
+
     /** The longest ciphertext a Java array holds (which may be a few bytes short of 2 GiB). */
     private static final long MAX_CIPHERTEXT_LENGTH = Integer.MAX_VALUE - 8L;
 
@@ -219,7 +223,7 @@ public final class EncryptionClient {
      * @throws EncryptionException      if OpenSSL cannot encrypt
      */
     public byte[] encrypt(Secret key, byte[] keyId, Secret plaintext, byte[] associatedData) {
-        Objects.requireNonNull(plaintext, "plaintext");
+        Objects.requireNonNull(plaintext, PLAINTEXT);
         return plaintext.withSegment(segment -> encrypt(key, keyId, segment, associatedData));
     }
 
@@ -264,8 +268,8 @@ public final class EncryptionClient {
     public byte[] encrypt(Secret key, byte[] keyId, MemorySegment plaintext, byte[] associatedData) {
         checkKey(key);
         Objects.requireNonNull(keyId, "keyId");
-        Objects.requireNonNull(plaintext, "plaintext");
-        Objects.requireNonNull(associatedData, "associatedData");
+        Objects.requireNonNull(plaintext, PLAINTEXT);
+        Objects.requireNonNull(associatedData, ASSOCIATED_DATA);
         if (keyId.length > MAX_KEY_ID_LENGTH) {
             throw new IllegalArgumentException("A key id is at most " + MAX_KEY_ID_LENGTH + " bytes, was "
                     + keyId.length);
@@ -283,7 +287,7 @@ public final class EncryptionClient {
         System.arraycopy(keyId, 0, out, FIXED_HEADER_LENGTH, keyId.length);
         try {
             XAes256Gcm.Nonce nonce = XAes256Gcm.nonce();
-            nonce.copyTo(ciphertext.asSlice(headerLength - NONCE_LENGTH, NONCE_LENGTH));
+            nonce.copyTo(nonceOf(ciphertext, headerLength));
             List<MemorySegment> aad = associatedData(ciphertext, headerLength, associatedData);
             key.withSegment(k -> {
                 XAes256Gcm.encrypt(k, nonce, aad, plaintext, ciphertext.asSlice(headerLength));
@@ -329,11 +333,11 @@ public final class EncryptionClient {
      */
     public Secret decrypt(Secret key, byte[] ciphertext, byte[] associatedData) {
         checkKey(key);
-        Objects.requireNonNull(associatedData, "associatedData");
+        Objects.requireNonNull(associatedData, ASSOCIATED_DATA);
         int headerLength = headerLength(ciphertext);
         MemorySegment segment = MemorySegment.ofArray(ciphertext);
         try {
-            return XAes256Gcm.decrypt(memory, key, segment.asSlice(headerLength - NONCE_LENGTH, NONCE_LENGTH),
+            return XAes256Gcm.decrypt(memory, key, nonceOf(segment, headerLength),
                     associatedData(segment, headerLength, associatedData), segment.asSlice(headerLength));
         } catch (AuthenticationException e) {
             throw authenticationFailed(e);
@@ -391,8 +395,8 @@ public final class EncryptionClient {
      */
     public int decryptInto(Secret key, byte[] ciphertext, byte[] associatedData, MemorySegment plaintext) {
         checkKey(key);
-        Objects.requireNonNull(associatedData, "associatedData");
-        Objects.requireNonNull(plaintext, "plaintext");
+        Objects.requireNonNull(associatedData, ASSOCIATED_DATA);
+        Objects.requireNonNull(plaintext, PLAINTEXT);
         int headerLength = headerLength(ciphertext);
         int length = ciphertext.length - headerLength - TAG_LENGTH;
         if (plaintext.isReadOnly()) {
@@ -419,7 +423,7 @@ public final class EncryptionClient {
                 // not yet authentic must never be written to it: decryptNotSecret checks the tag in a first pass,
                 // into native memory of its own, decrypts into the array only then, and zeroes it on any failure.
                 key.withSegment(k -> {
-                    XAes256Gcm.decryptNotSecret(k, segment.asSlice(headerLength - NONCE_LENGTH, NONCE_LENGTH), aad,
+                    XAes256Gcm.decryptNotSecret(k, nonceOf(segment, headerLength), aad,
                             segment.asSlice(headerLength), out);
                     return null;
                 });
@@ -430,11 +434,16 @@ public final class EncryptionClient {
         }
     }
 
+    /** The nonce in a format 3 ciphertext: the last {@value #NONCE_LENGTH} bytes of its header. */
+    private static MemorySegment nonceOf(MemorySegment ciphertext, int headerLength) {
+        return ciphertext.asSlice((long) headerLength - NONCE_LENGTH, NONCE_LENGTH);
+    }
+
     /** Decrypts format 3's body into {@code out}, native memory; safe-buffers zeroes it unless the tag verifies. */
     private static void decryptBody(Secret key, MemorySegment ciphertext, int headerLength, List<MemorySegment> aad,
                                     MemorySegment out) {
         key.withSegment(k -> {
-            XAes256Gcm.decrypt(k, ciphertext.asSlice(headerLength - NONCE_LENGTH, NONCE_LENGTH), aad,
+            XAes256Gcm.decrypt(k, nonceOf(ciphertext, headerLength), aad,
                     ciphertext.asSlice(headerLength), out);
             return null;
         });
