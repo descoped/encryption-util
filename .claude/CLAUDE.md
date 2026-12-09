@@ -22,7 +22,9 @@ changes, including the ciphertext format table.
 - **JPMS first.** Exported: `io.descoped.encryption.client` only; `requires transitive io.descoped.safe`, because
   `Secret` and `SecretMemory` are in the API. Users never need `opens`. This module makes no restricted call: users
   grant native access to `io.descoped.safe` only.
-- **One runtime dependency: safe-buffers.** No other. Adding one is the owner's decision.
+- **One runtime dependency: safe-buffers.** No other. Adding one is the owner's decision. JSpecify is compile-only, for
+  Kotlin: `<optional>true</optional>` and `requires static org.jspecify`, never transitive, so users need no JSpecify
+  jar. The API is `@NullMarked` (`package-info.java`); a parameter or return value that may be null is `@Nullable`.
 - **No legacy code.** Only the current format and current parameters. Users adapt to a breaking change; the library
   carries no compatibility path for older formats, iteration counts or salt lengths.
 - **Always the latest stable version** of every library, plugin and action. Pre-releases only on request. Old and

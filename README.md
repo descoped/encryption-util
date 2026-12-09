@@ -17,6 +17,8 @@ plaintext is ever copied into a Java array, so none ends up in a heap dump.
 - Java 25 or newer; Linux or macOS on x86_64 or aarch64, with OpenSSL 3 (3.2 or later for Argon2id).
 - A named JPMS module, `io.descoped.encryption.util`, that also works on the class path. Its one dependency is
   safe-buffers.
+- Null-marked with JSpecify, so Kotlin sees non-null types; JSpecify is needed only to compile the library, not to
+  use it.
 - Every encryption uses a fresh random 192-bit nonce from OpenSSL's generator, never the caller's, so one key can
   safely encrypt about 2<sup>80</sup> messages. Each ciphertext records its format, its key's id and its nonce.
 - A key id in each ciphertext lets you rotate keys: write with the newest, read with whichever key the id names.
