@@ -29,7 +29,7 @@ final class Argon2 {
 
     /** Skips the calling test unless Argon2id is available; fails it if Argon2id is required but missing. */
     static void assumeAvailable() {
-        assumeTrue(AVAILABLE, "Argon2id needs OpenSSL 3.2 or later");
+        assumeTrue(AVAILABLE, "Argon2id is not available: it needs OpenSSL 3.2 or later, not the FIPS provider alone");
     }
 
     /** Whether Argon2id is available here, for a subject that runs it in a child JVM. */
@@ -44,7 +44,12 @@ final class Argon2 {
                      new Argon2id.Parameters(Argon2id.Parameters.MIN_MEMORY_KIB, 2, 1), 16)) {
             return true;
         } catch (SafeBuffersException e) {
-            assertTrue(e.getMessage().startsWith("Argon2id needs OpenSSL 3.2 or later"), e.getMessage());
+            // safe-buffers' Capability refuses an OpenSSL older than 3.2 with "Argon2id needs OpenSSL 3.2 or later;
+            // ...", and a newer one without the algorithm (the FIPS provider alone) with "Argon2id is not available
+            // in ...".
+            String message = e.getMessage();
+            assertTrue(message.startsWith("Argon2id needs OpenSSL 3.2 or later")
+                    || message.startsWith("Argon2id is not available in OpenSSL"), message);
             if (System.getenv(REQUIRE) != null) {
                 fail(REQUIRE + " is set, but " + e.getMessage());
             }

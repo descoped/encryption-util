@@ -167,6 +167,8 @@ the application starts: it proves each algorithm with a self-test on the platfor
 `SafeBuffersException` with the reason.
 
 ```java
+import io.descoped.safe.crypto.Capability;
+
 Capability.require(Capability.RANDOM, Capability.AES_256_GCM, Capability.ARGON2ID);   // or PBKDF2
 ```
 

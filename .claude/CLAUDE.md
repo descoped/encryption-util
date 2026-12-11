@@ -49,7 +49,8 @@ changes, including the ciphertext format table.
   - Argon2id by default (`ARGON2ID_PARAMETERS`, RFC 9106's recommended cost); PBKDF2-HMAC-SHA256 at the OWASP
     iteration count (`PBKDF2_ITERATIONS`) at the least. Salts must be at least 16 bytes.
   - Nothing is returned from a failed decryption. A key, password or plaintext never appears in an exception
-    message. Nothing is logged.
+    message. This library logs nothing; safe-buffers' one capability line at INFO, which holds no key or data, is
+    the only log line a user sees.
   - The caller's arrays are never modified.
 - **Publishing.** Releases only on the owner's word ("release X.Y.Z" approves every step), to Maven Central, by the
   `Release` workflow; SNAPSHOTs only from CI to maven.descoped.io, from `master` only. Never add
@@ -65,8 +66,9 @@ changes, including the ciphertext format table.
   package (a split package): IntelliJ then runs them inside the library module, where `org.junit.jupiter.api` is not
   resolved. The tests write the ciphertext layout out as their own constants and do not read the library's.
 - Surefire runs with `--enable-native-access=io.descoped.safe`. OpenSSL 3 is needed (Homebrew `openssl@3` on macOS).
-  The Argon2id tests need OpenSSL 3.2: without it they are skipped (reported as skipped) after checking the refusal;
-  with `ENCRYPTION_UTIL_REQUIRE_ARGON2` set (CI, and a release's `release:prepare`) they must run.
+  The Argon2id tests need OpenSSL 3.2, and not OpenSSL's FIPS provider alone: without it they are skipped (reported
+  as skipped) after checking the refusal; with `ENCRYPTION_UTIL_REQUIRE_ARGON2` set (CI, and a release's
+  `release:prepare`) they must run.
 - **The canary gate.** Every public path that touches a key, a password or a plaintext has a case in `HeapCanaryTest`:
   a child JVM (`CanarySubject`) handles a random canary only through that path and dumps its heap, which must hold no
   copy of it (safe-buffers-test-support's `HeapCanary`). A new path is not done until its canary case passes.

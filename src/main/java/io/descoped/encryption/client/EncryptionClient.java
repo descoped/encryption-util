@@ -203,7 +203,8 @@ public final class EncryptionClient {
      * @return the ciphertext in format 3, {@code plaintext.length() + keyId.length + 42} bytes
      * @throws IllegalArgumentException if the key is not {@value #KEY_LENGTH} bytes, the key id is too long, or the
      *                                  plaintext is too large
-     * @throws EncryptionException      if OpenSSL cannot encrypt
+     * @throws EncryptionException      if OpenSSL cannot encrypt, also when OpenSSL's generator or AES-256-GCM is not
+     *                                  available ({@code Capability.RANDOM}, {@code Capability.AES_256_GCM})
      */
     public byte[] encrypt(Secret key, byte[] keyId, Secret plaintext) {
         return encrypt(key, keyId, plaintext, NO_DATA);
@@ -222,7 +223,8 @@ public final class EncryptionClient {
      * @return the ciphertext in format 3, {@code plaintext.length() + keyId.length + 42} bytes
      * @throws IllegalArgumentException if the key is not {@value #KEY_LENGTH} bytes, the key id is too long, or the
      *                                  plaintext is too large
-     * @throws EncryptionException      if OpenSSL cannot encrypt
+     * @throws EncryptionException      if OpenSSL cannot encrypt, also when OpenSSL's generator or AES-256-GCM is not
+     *                                  available ({@code Capability.RANDOM}, {@code Capability.AES_256_GCM})
      */
     public byte[] encrypt(Secret key, byte[] keyId, Secret plaintext, byte[] associatedData) {
         Objects.requireNonNull(plaintext, PLAINTEXT);
@@ -239,7 +241,8 @@ public final class EncryptionClient {
      * @return the ciphertext in format 3, {@code plaintext.byteSize() + keyId.length + 42} bytes
      * @throws IllegalArgumentException if the key is not {@value #KEY_LENGTH} bytes, the key id is too long, or the
      *                                  plaintext is too large
-     * @throws EncryptionException      if OpenSSL cannot encrypt
+     * @throws EncryptionException      if OpenSSL cannot encrypt, also when OpenSSL's generator or AES-256-GCM is not
+     *                                  available ({@code Capability.RANDOM}, {@code Capability.AES_256_GCM})
      */
     public byte[] encrypt(Secret key, byte[] keyId, MemorySegment plaintext) {
         return encrypt(key, keyId, plaintext, NO_DATA);
@@ -265,7 +268,8 @@ public final class EncryptionClient {
      * @return the ciphertext in format 3, {@code plaintext.byteSize() + keyId.length + 42} bytes
      * @throws IllegalArgumentException if the key is not {@value #KEY_LENGTH} bytes, the key id is too long, or the
      *                                  plaintext is too large
-     * @throws EncryptionException      if OpenSSL cannot encrypt
+     * @throws EncryptionException      if OpenSSL cannot encrypt, also when OpenSSL's generator or AES-256-GCM is not
+     *                                  available ({@code Capability.RANDOM}, {@code Capability.AES_256_GCM})
      */
     public byte[] encrypt(Secret key, byte[] keyId, MemorySegment plaintext, byte[] associatedData) {
         checkKey(key);
