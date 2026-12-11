@@ -105,7 +105,7 @@ public final class EncryptionClient {
      * key, kept in a key management system, to a key derived from a password.
      *
      * @return a new {@value #KEY_LENGTH}-byte key, to close when it is no longer needed
-     * @throws SafeBuffersException if OpenSSL 3 is not found, or its generator fails
+     * @throws SafeBuffersException if OpenSSL's generator is not available ({@code Capability.RANDOM}), or it fails
      */
     public Secret generateKey() {
         return RandomBytes.secret(memory, KEY_LENGTH);
@@ -116,7 +116,7 @@ public final class EncryptionClient {
      * ciphertext.
      *
      * @return {@value #SALT_LENGTH} random bytes
-     * @throws SafeBuffersException if OpenSSL 3 is not found, or its generator fails
+     * @throws SafeBuffersException if OpenSSL's generator is not available ({@code Capability.RANDOM}), or it fails
      */
     public byte[] generateSalt() {
         byte[] salt = new byte[SALT_LENGTH];
@@ -132,7 +132,8 @@ public final class EncryptionClient {
      * @param salt     at least {@value #SALT_LENGTH} bytes, unique per password
      * @return the derived {@value #KEY_LENGTH}-byte key, to close when it is no longer needed
      * @throws IllegalArgumentException if the password is empty or the salt is too short
-     * @throws SafeBuffersException     if OpenSSL 3.2 or later is not found, or it fails
+     * @throws SafeBuffersException     if Argon2id is not available ({@code Capability.ARGON2ID}: OpenSSL 3.2 or later,
+     *                                  and not OpenSSL's FIPS provider alone), or it fails
      */
     public Secret deriveKey(Secret password, byte[] salt) {
         return deriveKey(password, salt, ARGON2ID_PARAMETERS);
@@ -147,7 +148,8 @@ public final class EncryptionClient {
      * @param parameters the cost: memory, passes and lanes, at least OWASP's minimum (which the type enforces)
      * @return the derived {@value #KEY_LENGTH}-byte key, to close when it is no longer needed
      * @throws IllegalArgumentException if the password is empty or the salt is too short
-     * @throws SafeBuffersException     if OpenSSL 3.2 or later is not found, or it fails
+     * @throws SafeBuffersException     if Argon2id is not available ({@code Capability.ARGON2ID}: OpenSSL 3.2 or later,
+     *                                  and not OpenSSL's FIPS provider alone), or it fails
      */
     public Secret deriveKey(Secret password, byte[] salt, Argon2id.Parameters parameters) {
         checkPassword(password);
@@ -165,7 +167,7 @@ public final class EncryptionClient {
      * @param salt     at least {@value #SALT_LENGTH} bytes, unique per password
      * @return the derived {@value #KEY_LENGTH}-byte key, to close when it is no longer needed
      * @throws IllegalArgumentException if the password is empty or the salt is too short
-     * @throws SafeBuffersException     if OpenSSL 3 is not found, or it fails
+     * @throws SafeBuffersException     if PBKDF2 is not available ({@code Capability.PBKDF2}), or it fails
      */
     public Secret deriveKeyWithPbkdf2(Secret password, byte[] salt) {
         return deriveKeyWithPbkdf2(password, salt, PBKDF2_ITERATIONS);
@@ -180,7 +182,7 @@ public final class EncryptionClient {
      * @return the derived {@value #KEY_LENGTH}-byte key, to close when it is no longer needed
      * @throws IllegalArgumentException if the password is empty, the salt is too short or the iteration count is too
      *                                  low
-     * @throws SafeBuffersException     if OpenSSL 3 is not found, or it fails
+     * @throws SafeBuffersException     if PBKDF2 is not available ({@code Capability.PBKDF2}), or it fails
      */
     public Secret deriveKeyWithPbkdf2(Secret password, byte[] salt, int iterations) {
         checkPassword(password);
@@ -201,7 +203,8 @@ public final class EncryptionClient {
      * @return the ciphertext in format 3, {@code plaintext.length() + keyId.length + 42} bytes
      * @throws IllegalArgumentException if the key is not {@value #KEY_LENGTH} bytes, the key id is too long, or the
      *                                  plaintext is too large
-     * @throws EncryptionException      if OpenSSL cannot encrypt
+     * @throws EncryptionException      if OpenSSL cannot encrypt, also when OpenSSL's generator or AES-256-GCM is not
+     *                                  available ({@code Capability.RANDOM}, {@code Capability.AES_256_GCM})
      */
     public byte[] encrypt(Secret key, byte[] keyId, Secret plaintext) {
         return encrypt(key, keyId, plaintext, NO_DATA);
@@ -220,7 +223,8 @@ public final class EncryptionClient {
      * @return the ciphertext in format 3, {@code plaintext.length() + keyId.length + 42} bytes
      * @throws IllegalArgumentException if the key is not {@value #KEY_LENGTH} bytes, the key id is too long, or the
      *                                  plaintext is too large
-     * @throws EncryptionException      if OpenSSL cannot encrypt
+     * @throws EncryptionException      if OpenSSL cannot encrypt, also when OpenSSL's generator or AES-256-GCM is not
+     *                                  available ({@code Capability.RANDOM}, {@code Capability.AES_256_GCM})
      */
     public byte[] encrypt(Secret key, byte[] keyId, Secret plaintext, byte[] associatedData) {
         Objects.requireNonNull(plaintext, PLAINTEXT);
@@ -237,7 +241,8 @@ public final class EncryptionClient {
      * @return the ciphertext in format 3, {@code plaintext.byteSize() + keyId.length + 42} bytes
      * @throws IllegalArgumentException if the key is not {@value #KEY_LENGTH} bytes, the key id is too long, or the
      *                                  plaintext is too large
-     * @throws EncryptionException      if OpenSSL cannot encrypt
+     * @throws EncryptionException      if OpenSSL cannot encrypt, also when OpenSSL's generator or AES-256-GCM is not
+     *                                  available ({@code Capability.RANDOM}, {@code Capability.AES_256_GCM})
      */
     public byte[] encrypt(Secret key, byte[] keyId, MemorySegment plaintext) {
         return encrypt(key, keyId, plaintext, NO_DATA);
@@ -263,7 +268,8 @@ public final class EncryptionClient {
      * @return the ciphertext in format 3, {@code plaintext.byteSize() + keyId.length + 42} bytes
      * @throws IllegalArgumentException if the key is not {@value #KEY_LENGTH} bytes, the key id is too long, or the
      *                                  plaintext is too large
-     * @throws EncryptionException      if OpenSSL cannot encrypt
+     * @throws EncryptionException      if OpenSSL cannot encrypt, also when OpenSSL's generator or AES-256-GCM is not
+     *                                  available ({@code Capability.RANDOM}, {@code Capability.AES_256_GCM})
      */
     public byte[] encrypt(Secret key, byte[] keyId, MemorySegment plaintext, byte[] associatedData) {
         checkKey(key);
@@ -309,8 +315,9 @@ public final class EncryptionClient {
      * @throws IllegalArgumentException if the key is not {@value #KEY_LENGTH} bytes
      * @throws DecryptionException      if the ciphertext is malformed, in another format, was encrypted with another
      *                                  key or associated data, or has been changed
-     * @throws SafeBuffersException     if guarded memory for the plaintext cannot be allocated, or OpenSSL 3 is not
-     *                                  found or fails; the ciphertext may be intact
+     * @throws SafeBuffersException     if guarded memory for the plaintext cannot be allocated, AES-256-GCM is not
+     *                                  available ({@code Capability.AES_256_GCM}), or OpenSSL fails; the ciphertext
+     *                                  may be intact
      */
     public Secret decrypt(Secret key, byte[] ciphertext) {
         return decrypt(key, ciphertext, NO_DATA);
@@ -328,8 +335,9 @@ public final class EncryptionClient {
      * @throws IllegalArgumentException if the key is not {@value #KEY_LENGTH} bytes
      * @throws DecryptionException      if the ciphertext is malformed, in another format, was encrypted with another
      *                                  key or associated data, or has been changed
-     * @throws SafeBuffersException     if guarded memory for the plaintext cannot be allocated, or OpenSSL 3 is not
-     *                                  found or fails; the ciphertext may be intact
+     * @throws SafeBuffersException     if guarded memory for the plaintext cannot be allocated, AES-256-GCM is not
+     *                                  available ({@code Capability.AES_256_GCM}), or OpenSSL fails; the ciphertext
+     *                                  may be intact
      */
     public Secret decrypt(Secret key, byte[] ciphertext, byte[] associatedData) {
         checkKey(key);
@@ -357,7 +365,8 @@ public final class EncryptionClient {
      *                                  small, read-only, or overlaps the ciphertext or the associated data
      * @throws DecryptionException      if the ciphertext is malformed, in another format, was encrypted with another
      *                                  key or associated data, or has been changed
-     * @throws SafeBuffersException     if OpenSSL 3 is not found, or it fails; the ciphertext may be intact
+     * @throws SafeBuffersException     if AES-256-GCM is not available ({@code Capability.AES_256_GCM}), or OpenSSL
+     *                                  fails; the ciphertext may be intact
      */
     public int decryptInto(Secret key, byte[] ciphertext, MemorySegment plaintext) {
         return decryptInto(key, ciphertext, NO_DATA, plaintext);
@@ -391,7 +400,8 @@ public final class EncryptionClient {
      *                                  small, read-only, or overlaps the ciphertext or the associated data
      * @throws DecryptionException      if the ciphertext is malformed, in another format, was encrypted with another
      *                                  key or associated data, or has been changed
-     * @throws SafeBuffersException     if OpenSSL 3 is not found, or it fails; the ciphertext may be intact
+     * @throws SafeBuffersException     if AES-256-GCM is not available ({@code Capability.AES_256_GCM}), or OpenSSL
+     *                                  fails; the ciphertext may be intact
      */
     public int decryptInto(Secret key, byte[] ciphertext, byte[] associatedData, MemorySegment plaintext) {
         checkKey(key);
