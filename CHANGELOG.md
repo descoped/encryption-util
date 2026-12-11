@@ -12,6 +12,25 @@
      From 4.0.0 on, releases are built on the baseline JDK (.java-version) by the Release workflow, which records
      the exact JDK in its run summary; 3.0.0 and 3.0.1 were built on JDK 27. -->
 
+## 4.0.1
+
+Built on safe-buffers 0.3.0 (was 0.1.0). Nothing changes in this library's API or its ciphertexts; what you may
+notice comes from safe-buffers.
+
+### Upgrading from 4.0.0
+
+- The first call that uses OpenSSL in a process proves what the platform's OpenSSL can do with a self-test of each
+  algorithm, about 0.1 s once, and logs the result in one line at INFO through `System.Logger` (no key or data). An
+  algorithm OpenSSL lacks is refused before the operation starts, with a `SafeBuffersException` that names it and
+  why.
+- To fail at startup instead of at the first request:
+  `Capability.require(Capability.RANDOM, Capability.AES_256_GCM, Capability.ARGON2ID)` (or `PBKDF2`); see
+  [Errors](https://github.com/descoped/encryption-util/blob/master/README.md#errors).
+- Under OpenSSL's FIPS provider alone, Argon2id is not available; `deriveKeyWithPbkdf2` is.
+- safe-buffers 0.2.0 and 0.3.0 also add ML-DSA and ECDSA on P-384 signing and post-quantum TLS, which this library
+  does not use; their [release notes](https://github.com/descoped/safe-buffers-project/releases) list what changed
+  for code that uses safe-buffers directly.
+
 ## 4.0.0
 
 Keys, passwords and plaintexts never touch the Java heap: they live in guarded native memory, and OpenSSL encrypts and

@@ -25,7 +25,8 @@ plaintext is ever copied into a Java array, so none ends up in a heap dump.
 - Optional associated data binds a ciphertext to its context, such as a record id or a tenant.
 - Decryption returns no plaintext unless the whole ciphertext is authentic: a wrong key, wrong associated data or a
   changed byte fails with `DecryptionException`, and what was decrypted is wiped.
-- Immutable and thread-safe; nothing is logged.
+- Immutable and thread-safe; this library logs nothing. safe-buffers logs one line, at INFO through
+  `System.Logger`, the first time OpenSSL is used: what the platform's OpenSSL can do. It holds no key or data.
 
 ```xml
 <dependency>
@@ -132,7 +133,8 @@ try (Secret password = memory.fromChars(chars);            // UTF-8 into guarded
 The same password, salt and cost always give the same key; a salt must be at least 16 bytes. Derivation is
 deliberately slow and memory-hard, so derive a key once and reuse it rather than deriving it per message.
 `deriveKey(password, salt, new Argon2id.Parameters(memoryKiB, passes, lanes))` takes another cost, at least OWASP's
-minimum (19 MiB, 2 passes); store the cost with the salt. Argon2id needs OpenSSL 3.2 or later.
+minimum (19 MiB, 2 passes); store the cost with the salt. Argon2id needs OpenSSL 3.2 or later, and is not available
+under OpenSSL's FIPS provider alone; there, use PBKDF2.
 
 `deriveKeyWithPbkdf2(password, salt)` derives with PBKDF2-HMAC-SHA256 at 600,000 iterations (OWASP), for platforms
 that must use a FIPS 140 approved function. Prefer Argon2id: it makes guessing passwords far more expensive.
@@ -155,10 +157,18 @@ Secret decrypted = client.decrypt(key, ciphertext, recordId);   // DecryptionExc
 | `DecryptionException` | The ciphertext is malformed, too short, in an unknown format or with a key id over 64 bytes; or it was encrypted with another key or associated data; or it was changed (`decrypt`, `decryptInto`, `plaintextLength`, `keyId`). No plaintext is returned or left anywhere. |
 | `EncryptionException` | OpenSSL cannot encrypt. |
 | `IllegalArgumentException` | The key is not 32 bytes; the key id is over 64 bytes; the password is empty; the salt is shorter than 16 bytes; the PBKDF2 iteration count is below 600,000 or the Argon2id cost below OWASP's minimum; the plaintext is too large for one ciphertext (about 2 GiB); or `decryptInto`'s destination is too small, read-only, or overlaps the ciphertext or the associated data. |
-| `SafeBuffersException` | OpenSSL 3 (or, for Argon2id, 3.2) is not found, or guarded memory cannot be set up or is exhausted (`SecretMemory.create`, and any call that makes a `Secret`: `generateKey`, `deriveKey`, `deriveKeyWithPbkdf2`, `decrypt`; also `generateSalt`). It says nothing about the ciphertext. |
+| `SafeBuffersException` | OpenSSL 3 is not found or lacks the algorithm (Argon2id needs 3.2; the message names the capability and why), or guarded memory cannot be set up or is exhausted (`SecretMemory.create`, and any call that makes a `Secret`: `generateKey`, `deriveKey`, `deriveKeyWithPbkdf2`, `decrypt`; also `generateSalt`). It says nothing about the ciphertext. |
 | `NullPointerException` | Any argument is `null`. |
 
 Messages never contain keys, passwords or plaintext.
+
+To fail at startup rather than at the first request, require what you use from safe-buffers' `Capability` once, when
+the application starts: it proves each algorithm with a self-test on the platform's OpenSSL and throws a
+`SafeBuffersException` with the reason.
+
+```java
+Capability.require(Capability.RANDOM, Capability.AES_256_GCM, Capability.ARGON2ID);   // or PBKDF2
+```
 
 ## Ciphertext format
 
