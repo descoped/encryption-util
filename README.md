@@ -32,11 +32,11 @@ plaintext is ever copied into a Java array, so none ends up in a heap dump.
 <dependency>
     <groupId>io.descoped.encryption</groupId>
     <artifactId>encryption-util</artifactId>
-    <version>4.0.0</version>
+    <version>4.0.1</version>
 </dependency>
 ```
 
-4.0.0 is not compatible with 3.x (see [Upgrading from 3.x](#upgrading-from-3x)).
+4.x is not compatible with 3.x (see [Upgrading from 3.x](#upgrading-from-3x)).
 
 ```java
 module my.app {
