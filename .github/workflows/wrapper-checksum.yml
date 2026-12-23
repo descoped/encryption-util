@@ -46,9 +46,10 @@ jobs:
           file=${url##*/}
           version=${file#apache-maven-}
           version=${version%-bin.zip}
-          curl -fsSL -o "$RUNNER_TEMP/$file" "$url"
+          curl --proto '=https' -fsSL -o "$RUNNER_TEMP/$file" "$url"
           path="maven/maven-${version%%.*}/$version/binaries/$file.sha512"
-          sha512=$(curl -fsSL "https://downloads.apache.org/$path" || curl -fsSL "https://archive.apache.org/dist/$path")
+          sha512=$(curl --proto '=https' -fsSL "https://downloads.apache.org/$path" \
+            || curl --proto '=https' -fsSL "https://archive.apache.org/dist/$path")
           echo "${sha512%%[[:space:]]*}  $RUNNER_TEMP/$file" | sha512sum --check --strict
           sum=$(sha256sum "$RUNNER_TEMP/$file" | cut -d' ' -f1)
           if grep -qx "distributionSha256Sum=$sum" "$props"; then
