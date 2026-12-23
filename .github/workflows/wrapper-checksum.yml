@@ -1,0 +1,64 @@
+name: Wrapper checksum
+
+# Renovate updates the Maven version in .mvn/wrapper/maven-wrapper.properties and, when it can fetch the new zip,
+# its distributionSha256Sum. When the fetch fails it keeps the old checksum without a word, and the wrapper then
+# refuses the download. On Renovate's pull requests this job sets distributionSha256Sum to the SHA-256 of the zip the
+# distributionUrl names, checked against Apache's .sha512 first, and runs CI on its commit with workflow_dispatch:
+# under the approval policy first_time_contributors, GitHub holds the pull_request runs of a GITHUB_TOKEN push for
+# approval ("action_required"), and they are not needed. Renovate ignores the commit's author (gitIgnoredAuthors), so
+# it still rebases the branch. The pull_request CI run on Renovate's own commit then fails, as expected; the run on
+# this job's commit is the gate.
+on:
+  pull_request:
+    branches: [master]
+    paths:
+      - '.mvn/wrapper/maven-wrapper.properties'
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  # A rebase by Renovate ends the run on the commit it replaces, whose push would be rejected.
+  cancel-in-progress: true
+
+jobs:
+  checksum:
+    if: github.event.pull_request.user.login == 'renovate[bot]' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      actions: write
+    steps:
+      # Unlike ci.yml, checkout keeps its credentials: the job pushes its commit with them. Nothing runs the zip.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          ref: ${{ github.head_ref }}
+
+      - name: Set distributionSha256Sum
+        env:
+          BRANCH: ${{ github.head_ref }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          props=.mvn/wrapper/maven-wrapper.properties
+          url=$(sed -n 's/^distributionUrl=//p' "$props" | sed 's/\\:/:/g')
+          file=${url##*/}
+          version=${file#apache-maven-}
+          version=${version%-bin.zip}
+          curl -fsSL -o "$RUNNER_TEMP/$file" "$url"
+          path="maven/maven-${version%%.*}/$version/binaries/$file.sha512"
+          sha512=$(curl -fsSL "https://downloads.apache.org/$path" || curl -fsSL "https://archive.apache.org/dist/$path")
+          echo "${sha512%%[[:space:]]*}  $RUNNER_TEMP/$file" | sha512sum --check --strict
+          sum=$(sha256sum "$RUNNER_TEMP/$file" | cut -d' ' -f1)
+          if grep -qx "distributionSha256Sum=$sum" "$props"; then
+            echo "distributionSha256Sum is the SHA-256 of $file"
+            exit 0
+          fi
+          sed -i "s/^distributionSha256Sum=.*/distributionSha256Sum=$sum/" "$props"
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -qam "Maven $version: the wrapper's distributionSha256Sum" \
+            -m "SHA-256 of $file, which matches Apache's .sha512."
+          git push origin "HEAD:$BRANCH"
+          gh workflow run ci.yml --ref "$BRANCH"
