@@ -81,9 +81,10 @@ changes, including the ciphertext format table.
   against the `.sha512` Maven publishes next to it. A stale checksum fails the build, it never skips the check.
 - On Renovate's pull requests the `Wrapper checksum` workflow (`wrapper-checksum.yml`) does this: it checks the zip
   against Apache's `.sha512`, commits the SHA-256 to Renovate's branch and runs CI on that commit with
-  `workflow_dispatch`, which is the gate. The `pull_request` run on Renovate's own commit fails, as expected. Renovate
-  ignores the commit's author (`gitIgnoredAuthors` in `renovate.json`), so it still rebases the branch.
-  A bump by hand still needs the checksum set by hand.
+  `workflow_dispatch`, which is then the gate; the `pull_request` run on Renovate's own commit fails, as expected.
+  When Renovate set the checksum itself, the job commits nothing and the `pull_request` run is the gate. Renovate
+  ignores the commit's author (`gitIgnoredAuthors` in `renovate.json`), so it still rebases the branch. A bump by
+  hand still needs the checksum set by hand.
 
 ## Commands
 
