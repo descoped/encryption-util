@@ -115,10 +115,11 @@ gh workflow run ci.yml --ref master
 
 - **`release:prepare` fails before it pushes**: `./mvnw release:rollback`, fix, and prepare again.
 - **The upload fails, or the Portal rejects the deployment**: never just run it again; every upload may count
-  against the monthly file count. First look in the Portal under Deployments: is there a deployment for the version,
-  and in what state? Find the cause and fix it, drop a failed deployment, then run the workflow again. A `401` means
-  the Portal token in `CENTRAL_TOKEN_USER` and `CENTRAL_TOKEN_PASSWORD` was not sent or is no longer valid; a
-  signature Central rejects, that `keys.openpgp.org` does not serve the subkey (or the owner's user ID).
+  against the monthly file count. First look in the Portal under Deployments: is there a deployment for the version
+  (named `encryption-util-<version>`, from 4.0.2 on), and in what state? Find the cause and fix it, drop a failed
+  deployment, then run the workflow again. A `401` means the Portal token in `CENTRAL_TOKEN_USER` and
+  `CENTRAL_TOKEN_PASSWORD` was not sent or is no longer valid; a signature Central rejects, that `keys.openpgp.org`
+  does not serve the subkey (or the owner's user ID).
 - **The version is not on Central an hour after the step `central`**: never run that step again before looking in
   the Portal under Deployments. A deployment still publishing finishes by itself; a second upload would count against
   the monthly file count. Once the version is on Central, the step `central` skips the upload.

@@ -186,6 +186,9 @@
                                  workflow, but no runner waits the 10 to 60 minutes Central takes to publish; the
                                  GitHub release is the workflow's second step. -->
                             <autoPublish>true</autoPublish>
+                            <!-- The deployment's name in the Portal's Deployments list, such as encryption-util-4.0.2
+                                 (the default is "Deployment"). -->
+                            <deploymentName>${project.artifactId}-${project.version}</deploymentName>
                         </configuration>
                     </plugin>
                 </plugins>
