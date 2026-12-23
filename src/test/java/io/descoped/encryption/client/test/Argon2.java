@@ -44,9 +44,8 @@ final class Argon2 {
                      new Argon2id.Parameters(Argon2id.Parameters.MIN_MEMORY_KIB, 2, 1), 16)) {
             return true;
         } catch (SafeBuffersException e) {
-            // safe-buffers' Capability refuses an OpenSSL older than 3.2 with "Argon2id needs OpenSSL 3.2 or later;
-            // ...", and a newer one without the algorithm (the FIPS provider alone) with "Argon2id is not available
-            // in ...".
+            // Two refusals from safe-buffers' Capability: an OpenSSL older than 3.2, and a newer one without the
+            // algorithm, such as one with only the FIPS provider.
             String message = e.getMessage();
             assertTrue(message.startsWith("Argon2id needs OpenSSL 3.2 or later")
                     || message.startsWith("Argon2id is not available in OpenSSL"), message);
