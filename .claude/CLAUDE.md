@@ -79,6 +79,11 @@ changes, including the ciphertext format table.
   checks the download against `distributionSha256Sum`. CI runs `./mvnw`. When Maven is bumped, by Renovate or by hand,
   set `distributionSha256Sum` to the SHA-256 of the new `apache-maven-<version>-bin.zip`, after checking that zip
   against the `.sha512` Maven publishes next to it. A stale checksum fails the build, it never skips the check.
+- On Renovate's pull requests the `Wrapper checksum` workflow (`wrapper-checksum.yml`) does this: it checks the zip
+  against Apache's `.sha512`, commits the SHA-256 to Renovate's branch and runs CI on that commit with
+  `workflow_dispatch`, which is the gate. The `pull_request` run on Renovate's own commit fails, as expected. Renovate
+  ignores the commit's author (`gitIgnoredAuthors` in `renovate.json`), so it still rebases the branch.
+  A bump by hand still needs the checksum set by hand.
 
 ## Commands
 
